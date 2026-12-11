@@ -1,0 +1,215 @@
+<Page
+    x:Class="WillowTools.UI.WinUI.Pages.WidgetsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <Grid Padding="30,22,30,24" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel>
+                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Desktop widgets" />
+                <TextBlock Style="{StaticResource PageSubtitleStyle}"
+                           Text="Native Willow widgets and imported Rainmeter skins, drawn straight on your desktop." />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Bottom">
+                <ComboBox x:Name="WidgetMonitorPicker"
+                          Width="200"
+                          MinHeight="34"
+                          DisplayMemberPath="Label"
+                          PlaceholderText="Display" />
+                <Button Content="Import Rainmeter skin"
+                        Click="OnImportSkinClick"
+                        Style="{StaticResource AccentButtonStyle}"
+                        CornerRadius="10"
+                        Padding="16,8"
+                        FontWeight="SemiBold" />
+            </StackPanel>
+        </Grid>
+
+        <InfoBar x:Name="StatusBar"
+                 Grid.Row="1"
+                 IsOpen="False"
+                 Severity="Success"
+                 IsClosable="True" />
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="18" Padding="0,4,0,20">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Available widgets" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="WidgetCountText"
+                               Grid.Column="1"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource CaptionStyle}" />
+                </Grid>
+
+                <ItemsControl x:Name="WidgetItems">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal"
+                                           ItemWidth="310"
+                                           ItemHeight="202"
+                                           MaximumRowsOrColumns="4" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="298"
+                                    Height="190"
+                                    Margin="0,0,12,12"
+                                    Padding="18"
+                                    CornerRadius="14"
+                                    Background="#E6141F18"
+                                    BorderBrush="{Binding CardBorderBrush}"
+                                    BorderThickness="1">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Width="38"
+                                                Height="38"
+                                                CornerRadius="11"
+                                                Background="#1F8FCBA1"
+                                                BorderBrush="#338FCBA1"
+                                                BorderThickness="1">
+                                            <FontIcon Glyph="{Binding Glyph}"
+                                                      FontSize="17"
+                                                      Foreground="#A9DDB8" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1"
+                                                    Margin="12,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Spacing="1">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="15"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource WillowTextBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding TypeLabel}"
+                                                       FontSize="10.5"
+                                                       Foreground="{StaticResource WillowMutedBrush}" />
+                                        </StackPanel>
+
+                                        <Border Grid.Column="2"
+                                                Padding="7,3"
+                                                CornerRadius="9"
+                                                VerticalAlignment="Top"
+                                                Background="#1AFFFFFF"
+                                                Visibility="{Binding ActiveVisibility}">
+                                            <TextBlock Text="LIVE"
+                                                       FontSize="9"
+                                                       FontWeight="SemiBold"
+                                                       CharacterSpacing="90"
+                                                       Foreground="#A9DDB8" />
+                                        </Border>
+                                    </Grid>
+
+                                    <TextBlock Grid.Row="1"
+                                               Margin="0,12,0,8"
+                                               Text="{Binding Description}"
+                                               Style="{StaticResource CaptionStyle}"
+                                               TextTrimming="CharacterEllipsis"
+                                               MaxLines="3" />
+
+                                    <Grid Grid.Row="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding StatusLabel}"
+                                                   FontSize="11"
+                                                   Foreground="{Binding StatusBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="1"
+                                                Content="{Binding ButtonText}"
+                                                Click="OnToggleWidgetClick"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                CornerRadius="8"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                FontWeight="SemiBold" />
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Border Style="{StaticResource CardBorderStyle}" Padding="20,16">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Width="42"
+                                Height="42"
+                                CornerRadius="12"
+                                Background="#1AFFFFFF"
+                                BorderBrush="#22FFFFFF"
+                                BorderThickness="1"
+                                VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="{StaticResource WillowMutedBrush}" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                            <TextBlock Text="Bring your Rainmeter skins with you"
+                                       Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Willow imports a skin folder and renders String meters, Time, CPU, Memory and String measures. More meters and measures are on the roadmap — tell us which skins you use and we will prioritise them."
+                                       Style="{StaticResource CaptionStyle}" />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                Content="Choose folder"
+                                Click="OnImportSkinClick"
+                                Style="{StaticResource SoftButtonStyle}"
+                                VerticalAlignment="Center"
+                                CornerRadius="9" />
+                    </Grid>
+                </Border>
+
+                <Border Background="#12FFFFFF"
+                        BorderBrush="#1CFFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="16,12">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Glyph="&#xE946;" FontSize="15" Foreground="{StaticResource WillowGoldBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Widgets live on your desktop, not inside this window. Drag them with the left mouse button and right-click for click-through, always-on-top and close. Willow Core restores them on the next start." />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

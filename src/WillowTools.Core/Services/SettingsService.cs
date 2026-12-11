@@ -20,6 +20,7 @@ public class SettingsService : ISettingsService
         var appDataPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WillowTools");
+        Directory.CreateDirectory(appDataPath);
         
         _settingsPath = Path.Combine(appDataPath, "settings.json");
         var rulesPath = Path.Combine(appDataPath, "application-rules.json");

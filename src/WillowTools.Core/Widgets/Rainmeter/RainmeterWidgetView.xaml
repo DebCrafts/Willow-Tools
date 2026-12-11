@@ -1,0 +1,5 @@
+<UserControl x:Class="WillowTools.Core.Widgets.Rainmeter.RainmeterWidgetView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Canvas x:Name="Surface" ClipToBounds="True" />
+</UserControl>

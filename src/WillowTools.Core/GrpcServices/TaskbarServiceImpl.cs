@@ -61,6 +61,12 @@ public class TaskbarServiceImpl : GrpcCommon.TaskbarService.TaskbarServiceBase
         return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
     }
 
+    public override Task<GrpcCommon.OperationResult> SetVisible(GrpcCommon.SetVisibleRequest request, ServerCallContext context)
+    {
+        var result = _taskbarManager.SetVisibleAsync(request.Visible).Result;
+        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+    }
+
     public override async Task SubscribeTaskbarChanges(GrpcCommon.Empty request, IServerStreamWriter<GrpcCommon.TaskbarChangeEvent> responseStream, ServerCallContext context)
     {
         var tcs = new TaskCompletionSource<bool>();

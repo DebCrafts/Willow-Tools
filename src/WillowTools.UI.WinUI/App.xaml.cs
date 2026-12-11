@@ -1,68 +1,75 @@
-using Microsoft.UI.Xaml;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Serilog;
 using System;
+using System.Diagnostics;
+using System.IO;
+using Microsoft.UI.Xaml;
+using WillowTools.Common;
+using WillowTools.Grpc.Client;
 
 namespace WillowTools.UI.WinUI;
 
 /// <summary>
-/// Provides application-specific behavior to supplement the default Application class.
+/// WinUI dashboard for Willow Tools. The dashboard is a thin client: all
+/// desktop changes are executed by the Core process over a named pipe.
 /// </summary>
 public partial class App : Application
 {
-    private IServiceProvider? _services;
-    private ILogger<App>? _logger;
-    private Window? _mainWindow;
+    /// <summary>
+    /// Shared Core client used by every page.
+    /// </summary>
+    public WillowClient Client { get; private set; } = null!;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="App"/> class.
+    /// The dashboard window, used by pages to update the status pill and
+    /// navigate between sections.
     /// </summary>
+    public MainWindow? MainWindowInstance { get; private set; }
+
     public App()
     {
-        // Initialize Serilog for early startup logging
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.Console()
-            .WriteTo.File("logs/willowtools-.txt", rollingInterval: RollingInterval.Day)
-            .CreateLogger();
-
-        this.InitializeComponent();
+        InitializeComponent();
+        UnhandledException += (_, e) =>
+        {
+            LogError(e.Exception);
+            e.Handled = true;
+        };
     }
 
-    /// <summary>
-    /// Invoked when the application is launched.
-    /// </summary>
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Log.Information("Application launched");
+        Client = new WillowClient();
+        MainWindowInstance = new MainWindow(Client);
+        MainWindowInstance.Activate();
 
-        // Set up DI container for the application lifetime
-        var services = new ServiceCollection();
-        ConfigureServices(services);
-        _services = services.BuildServiceProvider();
-        
-        _logger = _services.GetService<ILogger<App>>();
-        _logger?.LogInformation("DI container configured");
-
-        _mainWindow = _services.GetRequiredService<MainWindow>();
-        _mainWindow.Activate();
+        var page = ParsePageArgument();
+        _ = MainWindowInstance.ConnectAsync(page);
     }
 
-    private void ConfigureServices(IServiceCollection services)
+    private static string? ParsePageArgument()
     {
-        services.AddLogging(logging =>
+        var arguments = Environment.GetCommandLineArgs();
+        for (var i = 1; i < arguments.Length - 1; i++)
         {
-            logging.ClearProviders();
-            logging.AddSerilog(dispose: true);
-        });
+            if (arguments[i].Equals("--page", StringComparison.OrdinalIgnoreCase))
+            {
+                return arguments[i + 1].ToLowerInvariant();
+            }
+        }
 
-        // Register application services
-        services.AddSingleton<App>(this);
-        services.AddSingleton<MainWindow>();
-        
-        // Add other services from referenced projects
-        // services.AddWillowToolsCore();
-        // services.AddWillowToolsGrpcClient();
+        return null;
+    }
+
+    private static void LogError(Exception exception)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.Logs);
+            File.AppendAllText(
+                Path.Combine(AppPaths.Logs, "ui.log"),
+                $"{DateTimeOffset.Now:O} {exception}\n");
+        }
+        catch
+        {
+            Debug.WriteLine(exception);
+        }
     }
 }

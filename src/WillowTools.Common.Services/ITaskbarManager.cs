@@ -10,6 +10,7 @@ public interface ITaskbarManager
     Task<OperationResult> SetModeAsync(TaskbarMode mode, int monitorIndex = -1);
     Task<OperationResult> SetColorAsync(string color, int monitorIndex = -1);
     Task<OperationResult> SetAutoHideAsync(bool enabled, int monitorIndex = -1);
+    Task<OperationResult> SetVisibleAsync(bool visible);
     
     event EventHandler<TaskbarChangeEventArgs>? TaskbarChanged;
 }

@@ -1,0 +1,175 @@
+<Page
+    x:Class="WillowTools.UI.WinUI.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+
+    <Grid Padding="30,22,30,24" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid>
+            <StackPanel>
+                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Settings" />
+                <TextBlock Style="{StaticResource PageSubtitleStyle}"
+                           Text="How Willow behaves with Windows, wallpapers and your desktop." />
+            </StackPanel>
+            <TextBlock HorizontalAlignment="Right"
+                       VerticalAlignment="Bottom"
+                       Style="{StaticResource CaptionStyle}"
+                       Text="Changes save automatically" />
+        </Grid>
+
+        <InfoBar x:Name="StatusBar"
+                 Grid.Row="1"
+                 IsOpen="False"
+                 Severity="Success"
+                 IsClosable="True" />
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="14" MaxWidth="980" HorizontalAlignment="Stretch" Padding="0,4,0,24">
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="4">
+                        <StackPanel Spacing="2" Margin="0,0,0,8">
+                            <TextBlock Text="General" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Startup and update behaviour." Style="{StaticResource CaptionStyle}" />
+                        </StackPanel>
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Start Willow with Windows" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Runs Willow Core headlessly at sign-in so your desktop is ready." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="StartWithWindowsToggle" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="On" OffContent="Off" Toggled="OnStartWithWindowsToggled" />
+                        </Grid>
+
+                        <Border Height="1" Background="#12FFFFFF" />
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Open the dashboard when I sign in" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Keep this off for a silent, wallpaper-only startup." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="OpenDashboardToggle" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="On" OffContent="Off" IsEnabled="False" />
+                        </Grid>
+
+                        <Border Height="1" Background="#12FFFFFF" />
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Check for updates" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Willow will notify you when a new build is available." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="CheckUpdatesToggle" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="On" OffContent="Off" Toggled="OnCheckUpdatesToggled" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="4">
+                        <StackPanel Spacing="2" Margin="0,0,0,8">
+                            <TextBlock Text="Playback" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Keep live wallpapers calm and battery-friendly." Style="{StaticResource CaptionStyle}" />
+                        </StackPanel>
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Pause live wallpapers in fullscreen" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Frees resources while games, video and presentations are in focus." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="PauseFullscreenToggle" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="On" OffContent="Off" Toggled="OnPauseFullscreenToggled" />
+                        </Grid>
+
+                        <Border Height="1" Background="#12FFFFFF" />
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Pause on battery" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Stops video and web wallpapers when the laptop is unplugged." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="PauseBatteryToggle" HorizontalAlignment="Right" VerticalAlignment="Center" OnContent="On" OffContent="Off" Toggled="OnPauseBatteryToggled" />
+                        </Grid>
+
+                        <Border Height="1" Background="#12FFFFFF" />
+
+                        <Grid Padding="0,10">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Maximum frame rate" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                <TextBlock Text="Applies to video and web wallpapers." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <ComboBox x:Name="MaxFpsCombo"
+                                      HorizontalAlignment="Right"
+                                      VerticalAlignment="Center"
+                                      Width="140"
+                                      MinHeight="34"
+                                      SelectionChanged="OnMaxFpsChanged" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Maintenance" Style="{StaticResource SectionTitleStyle}" />
+                            <TextBlock Text="Backups, folders and the escape hatch." Style="{StaticResource CaptionStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Export settings" Click="OnExportClick" Style="{StaticResource SoftButtonStyle}" CornerRadius="9" />
+                            <Button Content="Import settings" Click="OnImportClick" Style="{StaticResource SoftButtonStyle}" CornerRadius="9" />
+                            <Button Content="Open wallpaper folder" Click="OnOpenLibraryClick" Style="{StaticResource SoftButtonStyle}" CornerRadius="9" />
+                            <Button Content="Open logs" Click="OnOpenLogsClick" Style="{StaticResource SoftButtonStyle}" CornerRadius="9" />
+                        </StackPanel>
+
+                        <Border Height="1" Background="#12FFFFFF" />
+
+                        <Grid>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Reset Willow settings" FontSize="13" Foreground="{StaticResource WillowDangerBrush}" />
+                                <TextBlock Text="Restores defaults for playback, taskbar, widgets and startup. Your wallpapers stay put." Style="{StaticResource CaptionStyle}" />
+                            </StackPanel>
+                            <Button HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Content="Reset…"
+                                    Click="OnResetClick"
+                                    Style="{StaticResource SoftButtonStyle}"
+                                    CornerRadius="9"
+                                    Foreground="{StaticResource WillowDangerBrush}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardBorderStyle}" Padding="22">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Width="52" Height="52" CornerRadius="15" Background="#24432F" BorderBrush="#558FCBA1" BorderThickness="1">
+                            <TextBlock Text="W" FontFamily="Segoe UI Variable Display" FontSize="24" FontWeight="Bold" Foreground="#DFF3E3" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                            <TextBlock Text="Willow Tools" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource WillowTextBrush}" />
+                            <TextBlock x:Name="AboutVersionText" Style="{StaticResource CaptionStyle}" Text="Version 1.0 preview · Core + WinUI dashboard" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Wallpapers, widgets and taskbar styling in one quiet suite. Rainmeter skin support is expanding." />
+                        </StackPanel>
+
+                        <Button Grid.Column="2"
+                                Content="View on GitHub"
+                                Click="OnGitHubClick"
+                                Style="{StaticResource SoftButtonStyle}"
+                                VerticalAlignment="Center"
+                                CornerRadius="9" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

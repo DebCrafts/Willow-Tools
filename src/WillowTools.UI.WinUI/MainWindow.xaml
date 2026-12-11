@@ -2,13 +2,155 @@
     x:Class="WillowTools.UI.WinUI.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:WillowTools.UI.WinUI"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d"
-    Title="WillowTools">
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
+    Title="Willow Tools">
 
-    <Grid>
-        <TextBlock Text="WillowTools" FontSize="48" HorizontalAlignment="Center" VerticalAlignment="Center" />
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom draggable title bar -->
+        <Grid x:Name="AppTitleBar"
+              Grid.Row="0"
+              Padding="16,0,150,0"
+              Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Width="26"
+                    Height="26"
+                    CornerRadius="8"
+                    VerticalAlignment="Center"
+                    Background="#2B5B3E"
+                    BorderBrush="#558FCBA1"
+                    BorderThickness="1">
+                <TextBlock Text="W"
+                           FontFamily="Segoe UI Variable Display"
+                           FontWeight="Bold"
+                           FontSize="14"
+                           Foreground="#DFF3E3"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+            </Border>
+
+            <TextBlock Grid.Column="1"
+                       Margin="10,0,0,0"
+                       VerticalAlignment="Center"
+                       FontFamily="Segoe UI Variable Display"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       Foreground="#E8F2EA"
+                       Text="Willow Tools" />
+
+            <Border x:Name="StatusPill"
+                    Grid.Column="2"
+                    Margin="16,0,0,0"
+                    Padding="9,3"
+                    VerticalAlignment="Center"
+                    CornerRadius="20"
+                    Background="#14FFFFFF"
+                    BorderBrush="#1FFFFFFF"
+                    BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Ellipse x:Name="StatusDot"
+                             Width="7"
+                             Height="7"
+                             Fill="#D9C479"
+                             VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusText"
+                               FontSize="11"
+                               Foreground="#B9CBBE"
+                               VerticalAlignment="Center"
+                               Text="Starting…" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <NavigationView x:Name="NavView"
+                            PaneDisplayMode="Left"
+                            IsBackButtonVisible="Collapsed"
+                            IsSettingsVisible="False"
+                            IsPaneToggleButtonVisible="True"
+                            OpenPaneLength="228"
+                            CompactPaneLength="52"
+                            Background="Transparent"
+                            SelectionChanged="OnNavSelectionChanged">
+                <NavigationView.MenuItems>
+                    <NavigationViewItem Content="Home" Tag="home">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE80F;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Wallpapers" Tag="wallpapers">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE91B;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Widgets" Tag="widgets">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE8A9;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Taskbar" Tag="taskbar">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE7C4;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Settings" Tag="settings">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE713;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                </NavigationView.MenuItems>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <InfoBar x:Name="CoreInfoBar"
+                             Grid.Row="0"
+                             Margin="16,10,16,0"
+                             IsOpen="False"
+                             Severity="Warning"
+                             Title="Willow Core is not responding"
+                             Message="The desktop engine could not be reached. Start it again to manage wallpapers, widgets and the taskbar.">
+                        <InfoBar.ActionButton>
+                            <Button Content="Reconnect" Click="OnReconnectClick" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+
+                    <Frame x:Name="ContentFrame" Grid.Row="1" Background="Transparent" />
+                </Grid>
+            </NavigationView>
+
+            <Grid x:Name="ConnectingOverlay"
+                  Background="{StaticResource WillowBackgroundBrush}">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="14">
+                    <ProgressRing IsActive="True"
+                                  Width="42"
+                                  Height="42"
+                                  Foreground="{StaticResource WillowAccentBrush}" />
+                    <TextBlock Text="Waking up Willow Core"
+                               FontFamily="Segoe UI Variable Display"
+                               FontSize="18"
+                               Foreground="{StaticResource WillowTextBrush}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="Connecting to the desktop engine over a local named pipe."
+                               Style="{StaticResource CaptionStyle}"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Grid>
     </Grid>
 </Window>

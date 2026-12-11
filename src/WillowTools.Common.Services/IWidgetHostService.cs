@@ -5,6 +5,11 @@ namespace WillowTools.Common.Services;
 
 public interface IWidgetHostService
 {
+    /// <summary>
+    /// Restores widgets that were active during the previous session.
+    /// </summary>
+    Task InitializeAsync();
+
     Task<IReadOnlyList<WidgetInfo>> GetWidgetsAsync();
     Task<OperationResult> LoadWidgetAsync(string widgetId, int monitorIndex, double x, double y, double width, double height, IReadOnlyDictionary<string, string>? config = null);
     Task<OperationResult> UnloadWidgetAsync(string widgetId);

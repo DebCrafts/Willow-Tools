@@ -44,6 +44,10 @@ message SetAutoHideRequest {
   int32 monitor_index = 2; // -1 for all
 }
 
+message SetVisibleRequest {
+  bool visible = 1;
+}
+
 message TaskbarChangeEvent {
   TaskbarChangeType type = 1;
   MonitorTaskbarState monitor = 2;
@@ -64,5 +68,6 @@ service TaskbarService {
   rpc SetMode(SetModeRequest) returns (OperationResult);
   rpc SetColor(SetColorRequest) returns (OperationResult);
   rpc SetAutoHide(SetAutoHideRequest) returns (OperationResult);
+  rpc SetVisible(SetVisibleRequest) returns (OperationResult);
   rpc SubscribeTaskbarChanges(Empty) returns (stream TaskbarChangeEvent);
 }
