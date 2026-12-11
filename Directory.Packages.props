@@ -7,12 +7,9 @@
     <!-- Core Framework -->
     <PackageVersion Include="Microsoft.NETCore.App" Version="9.0.0" />
     
-    <!-- WPF -->
-    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="1.6.250926000" />
+    <!-- Windows App SDK / WinUI 3 -->
+    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="1.7.250310001" />
     <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
-    
-    <!-- WinUI 3 -->
-    <PackageVersion Include="Microsoft.WindowsAppSDK" Version="1.6.250926000" />
     
     <!-- gRPC -->
     <PackageVersion Include="Grpc.AspNetCore" Version="2.70.0" />
@@ -32,10 +29,12 @@
     
     <!-- Dependency Injection -->
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="9.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="9.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="9.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="9.0.0" />
     
     <!-- Testing -->
     <PackageVersion Include="xunit" Version="2.9.2" />
@@ -46,17 +45,13 @@
     
     <!-- Other -->
     <PackageVersion Include="System.Text.Json" Version="9.0.0" />
+    <PackageVersion Include="System.ComponentModel.Annotations" Version="5.0.0" />
     <PackageVersion Include="System.Reactive" Version="6.0.1" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-    <PackageVersion Include="System.Text.Json" Version="9.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="9.0.0" />
-    <PackageVersion Include="Google.Protobuf" Version="3.30.1" />
-    <PackageVersion Include="Grpc.Net.Client" Version="2.70.0" />
     <PackageVersion Include="Grpc.Core.Api" Version="2.70.0" />
   </ItemGroup>
 </Project>
