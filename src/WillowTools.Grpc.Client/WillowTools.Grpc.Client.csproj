@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>WillowTools.Grpc.Client</AssemblyName>
+    <RootNamespace>WillowTools.Grpc.Client</RootNamespace>
+    <Description>gRPC client infrastructure for Willow Tools</Description>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="GrpcDotNetNamedPipes" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="9.0.0" />
+    <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WillowTools.Models\WillowTools.Models.csproj" />
+    <ProjectReference Include="..\WillowTools.Common\WillowTools.Common.csproj" />
+    <ProjectReference Include="..\WillowTools.Common.Services\WillowTools.Common.Services.csproj" />
+    <ProjectReference Include="..\WillowTools.Grpc.Common\WillowTools.Grpc.Common.csproj" />
+  </ItemGroup>
+</Project>
