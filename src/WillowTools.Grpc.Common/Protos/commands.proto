@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message ForwardCommandRequest {
+  repeated string args = 1;
+}
+
+message SetVolumeRequest {
+  int32 volume = 1;
+}
+
+service Commands {
+  rpc ForwardCommand(ForwardCommandRequest) returns (OperationResult);
+  rpc ShowApp(Empty) returns (OperationResult);
+  rpc ShowIcons(Empty) returns (OperationResult);
+  rpc SetVolume(SetVolumeRequest) returns (OperationResult);
+}

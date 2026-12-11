@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WillowTools.Grpc.Client</AssemblyName>
     <RootNamespace>WillowTools.Grpc.Client</RootNamespace>
     <Description>gRPC client infrastructure for Willow Tools</Description>

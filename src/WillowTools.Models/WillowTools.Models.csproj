@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WillowTools.Models</AssemblyName>
     <RootNamespace>WillowTools.Models</RootNamespace>
     <Description>Shared data models for Willow Tools</Description>

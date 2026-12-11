@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message SettingsModel {
+  // General
+  bool start_minimized = 1;
+  bool start_with_windows = 2;
+  bool check_updates = 3;
+  string theme = 4; // "system", "light", "dark"
+  string language = 5;
+
+  // Performance
+  bool pause_on_fullscreen = 10;
+  bool pause_on_battery = 11;
+  int32 max_fps = 12;
+  bool hardware_acceleration = 13;
+
+  // Wallpaper
+  WallpaperArrangement arrangement = 20;
+  bool slideshow_enabled = 21;
+  int32 slideshow_interval_seconds = 22;
+  SlideshowTransition transition = 23;
+
+  // Taskbar
+  TaskbarSettings taskbar = 30;
+
+  // Widgets
+  WidgetSettings widgets = 40;
+}
+
+enum WallpaperArrangement {
+  ARRANGEMENT_PER_MONITOR = 0;
+  ARRANGEMENT_SPAN = 1;
+  ARRANGEMENT_CLONE = 2;
+}
+
+enum SlideshowTransition {
+  TRANSITION_NONE = 0;
+  TRANSITION_CROSSFADE = 1;
+  TRANSITION_SLIDE = 2;
+  TRANSITION_ZOOM = 3;
+}
+
+message TaskbarSettings {
+  bool enabled = 1;
+  TaskbarMode mode = 2;
+  int32 opacity = 3; // 0-100
+  string color = 4; // hex color
+  bool per_monitor = 5;
+  bool auto_hide = 6;
+  bool hide_on_fullscreen = 7;
+  bool restore_on_explorer_restart = 8;
+}
+
+enum TaskbarMode {
+  TASKBAR_MODE_NONE = 0;
+  TASKBAR_MODE_CLEAR = 1;
+  TASKBAR_MODE_BLUR = 2;
+  TASKBAR_MODE_ACRYLIC = 3;
+  TASKBAR_MODE_FLUENT = 4;
+  TASKBAR_MODE_COLOR = 5;
+  TASKBAR_MODE_WALLPAPER = 6;
+}
+
+message WidgetSettings {
+  bool enabled = 1;
+  bool click_through = 2;
+  int32 layer = 3; // 0=Desktop, 1=Normal, 2=Topmost
+  bool show_on_all_monitors = 4;
+}
+
+message ApplicationRulesModel {
+  map<string, ApplicationRule> rules = 1;
+}
+
+message ApplicationRule {
+  string process_name = 1;
+  WallpaperAction action = 2;
+}
+
+enum WallpaperAction {
+  ACTION_PAUSE = 0;
+  ACTION_CONTINUE = 1;
+  ACTION_HIDE = 2;
+}
+
+message SettingsExport {
+  string json = 1;
+}
+
+message ImportSettingsRequest {
+  string json = 1;
+}
+
+service SettingsService {
+  rpc GetSettings(Empty) returns (SettingsModel);
+  rpc UpdateSettings(SettingsModel) returns (OperationResult);
+  rpc ResetSettings(Empty) returns (OperationResult);
+  rpc GetApplicationRules(Empty) returns (ApplicationRulesModel);
+  rpc UpdateApplicationRules(ApplicationRulesModel) returns (OperationResult);
+  rpc ExportSettings(Empty) returns (SettingsExport);
+  rpc ImportSettings(ImportSettingsRequest) returns (OperationResult);
+}

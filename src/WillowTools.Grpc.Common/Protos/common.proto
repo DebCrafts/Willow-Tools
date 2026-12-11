@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+message Empty {}
+
+message OperationResult {
+  bool success = 1;
+  string message = 2;
+}

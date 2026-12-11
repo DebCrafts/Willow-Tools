@@ -12,11 +12,13 @@
     <PackageVersion Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
     
     <!-- gRPC -->
-    <PackageVersion Include="Grpc.AspNetCore" Version="2.70.0" />
-    <PackageVersion Include="Grpc.Net.Client" Version="2.70.0" />
-    <PackageVersion Include="Grpc.Tools" Version="2.71.0" />
+    <PackageVersion Include="Grpc.AspNetCore" Version="2.47.0" />
+    <PackageVersion Include="Grpc.Net.Client" Version="2.47.0" />
+    <PackageVersion Include="Grpc.Tools" Version="2.47.0" />
     <PackageVersion Include="Google.Protobuf" Version="3.30.1" />
     <PackageVersion Include="GrpcDotNetNamedPipes" Version="1.1.0" />
+    <PackageVersion Include="Grpc.Core.Api" Version="2.47.0" />
+    <PackageVersion Include="Grpc.Core" Version="2.46.6" />
     
     <!-- Logging -->
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="9.0.0" />
@@ -47,11 +49,10 @@
     <PackageVersion Include="System.Text.Json" Version="9.0.0" />
     <PackageVersion Include="System.ComponentModel.Annotations" Version="5.0.0" />
     <PackageVersion Include="System.Reactive" Version="6.0.1" />
+    <PackageVersion Include="System.Management" Version="9.0.0" />
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-    <PackageVersion Include="Grpc.Core.Api" Version="2.70.0" />
-  </ItemGroup>
+
 </Project>

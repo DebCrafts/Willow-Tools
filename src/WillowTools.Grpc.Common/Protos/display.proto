@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message DisplayMonitor {
+  string device_name = 1;
+  string friendly_name = 2;
+  int32 index = 3;
+  bool is_primary = 4;
+  int32 x = 5;
+  int32 y = 6;
+  int32 width = 7;
+  int32 height = 8;
+  double dpi_scale = 9;
+  int32 refresh_rate = 10;
+  bool is_enabled = 11;
+}
+
+message DisplayList {
+  repeated DisplayMonitor monitors = 1;
+}
+
+message VirtualScreenBounds {
+  int32 x = 1;
+  int32 y = 2;
+  int32 width = 3;
+  int32 height = 4;
+}
+
+message DisplayChangedEvent {
+  DisplayMonitor monitor = 1;
+  DisplayChangeType change_type = 2;
+}
+
+enum DisplayChangeType {
+  DISPLAY_CHANGE_ADDED = 0;
+  DISPLAY_CHANGE_REMOVED = 1;
+  DISPLAY_CHANGE_CHANGED = 2;
+  DISPLAY_CHANGE_REARRANGED = 3;
+}
+
+service DisplayService {
+  rpc GetScreens(Empty) returns (DisplayList);
+  rpc GetVirtualScreenBounds(Empty) returns (VirtualScreenBounds);
+  rpc SubscribeDisplayChanged(Empty) returns (stream DisplayChangedEvent);
+}

@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WillowTools.Grpc.Common</AssemblyName>
     <RootNamespace>WillowTools.Grpc.Common</RootNamespace>
     <Description>Shared gRPC definitions for Willow Tools</Description>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <NoWarn>NU1605;CS8981</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,7 +19,11 @@
     <ProjectReference Include="..\WillowTools.Models\WillowTools.Models.csproj" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <ProtoRoot>Protos\</ProtoRoot>
+  </PropertyGroup>
+
   <ItemGroup>
-    <Protobuf Include="Protos\*.proto" GrpcServices="Both" />
+    <Protobuf Include="Protos\*.proto" GrpcServices="Both" ProtoRoot="Protos\" />
   </ItemGroup>
 </Project>

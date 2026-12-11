@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+import "settings.proto";
+
+message TaskbarState {
+  bool is_visible = 1;
+  TaskbarMode mode = 2;
+  int32 opacity = 3;
+  string color = 4;
+  bool auto_hide = 5;
+  repeated MonitorTaskbarState monitors = 6;
+}
+
+message MonitorTaskbarState {
+  int32 monitor_index = 1;
+  string device_name = 2;
+  bool is_visible = 3;
+  TaskbarMode mode = 4;
+  int32 opacity = 5;
+}
+
+message SetOpacityRequest {
+  int32 opacity = 1; // 0-100
+  int32 monitor_index = 2; // -1 for all
+}
+
+message SetModeRequest {
+  TaskbarMode mode = 1;
+  int32 monitor_index = 2; // -1 for all
+}
+
+message SetColorRequest {
+  string color = 1; // hex
+  int32 monitor_index = 2; // -1 for all
+}
+
+message SetAutoHideRequest {
+  bool enabled = 1;
+  int32 monitor_index = 2; // -1 for all
+}
+
+message TaskbarChangeEvent {
+  TaskbarChangeType type = 1;
+  MonitorTaskbarState monitor = 2;
+}
+
+enum TaskbarChangeType {
+  TB_CHANGE_MODE = 0;
+  TB_CHANGE_OPACITY = 1;
+  TB_CHANGE_COLOR = 2;
+  TB_CHANGE_VISIBILITY = 3;
+  TB_CHANGE_AUTO_HIDE = 4;
+  TB_CHANGE_EXPLORER_RESTARTED = 5;
+}
+
+service TaskbarService {
+  rpc GetTaskbarState(Empty) returns (TaskbarState);
+  rpc SetOpacity(SetOpacityRequest) returns (OperationResult);
+  rpc SetMode(SetModeRequest) returns (OperationResult);
+  rpc SetColor(SetColorRequest) returns (OperationResult);
+  rpc SetAutoHide(SetAutoHideRequest) returns (OperationResult);
+  rpc SubscribeTaskbarChanges(Empty) returns (stream TaskbarChangeEvent);
+}

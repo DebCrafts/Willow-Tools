@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WillowTools.Common.Services</AssemblyName>
     <RootNamespace>WillowTools.Common.Services</RootNamespace>
     <Description>Common service interfaces and implementations for Willow Tools</Description>

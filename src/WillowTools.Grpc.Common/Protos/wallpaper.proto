@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message WallpaperInfo {
+  string id = 1;
+  string name = 2;
+  string path = 3;
+  WallpaperType type = 4;
+  int32 monitor_index = 5;
+  bool is_active = 6;
+  string thumbnail_path = 7;
+  map<string, string> properties = 8;
+}
+
+enum WallpaperType {
+  WALLPAPER_TYPE_UNKNOWN = 0;
+  WALLPAPER_TYPE_IMAGE = 1;
+  WALLPAPER_TYPE_VIDEO = 2;
+  WALLPAPER_TYPE_WEB = 3;
+  WALLPAPER_TYPE_GIF = 4;
+  WALLPAPER_TYPE_SLIDESHOW = 5;
+  WALLPAPER_TYPE_APPLICATION = 6;
+}
+
+message WallpaperList {
+  repeated WallpaperInfo wallpapers = 1;
+}
+
+message SetWallpaperRequest {
+  string wallpaper_id = 1;
+  int32 monitor_index = 2;
+  map<string, string> properties = 3;
+}
+
+message CloseWallpaperRequest {
+  int32 monitor_index = 1;
+}
+
+message PreviewRequest {
+  string wallpaper_id = 1;
+  int32 width = 2;
+  int32 height = 3;
+}
+
+message PreviewFrame {
+  bytes image_data = 1;
+  int32 width = 2;
+  int32 height = 3;
+}
+
+message WallpaperChangedEvent {
+  WallpaperInfo wallpaper = 1;
+  int32 monitor_index = 2;
+  WallpaperChangeReason reason = 3;
+}
+
+enum WallpaperChangeReason {
+  CHANGE_REASON_USER_ACTION = 0;
+  CHANGE_REASON_PLAYBACK_RULE = 1;
+  CHANGE_REASON_MONITOR_CHANGE = 2;
+  CHANGE_REASON_STARTUP = 3;
+}
+
+service DesktopService {
+  rpc GetWallpapers(Empty) returns (WallpaperList);
+  rpc SetWallpaper(SetWallpaperRequest) returns (OperationResult);
+  rpc CloseWallpaper(CloseWallpaperRequest) returns (OperationResult);
+  rpc PreviewWallpaper(PreviewRequest) returns (stream PreviewFrame);
+  rpc SubscribeWallpaperChanged(Empty) returns (stream WallpaperChangedEvent);
+}
