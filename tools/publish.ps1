@@ -63,10 +63,20 @@ Write-Host "Portable build: $zip" -ForegroundColor Green
 if (-not $SkipInstaller) {
     $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
     if ($null -eq $iscc) {
-        $candidates = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-        )
+        # Inno Setup installs into versioned folders. Check every version,
+        # newest first, under the common machine and per-user locations.
+        $installRoots = @(
+            $env:ProgramFiles,
+            ${env:ProgramFiles(x86)},
+            (Join-Path $env:LOCALAPPDATA "Programs")
+        ) | Where-Object { $_ -and (Test-Path $_) }
+
+        $candidates = foreach ($installRoot in $installRoots) {
+            Get-ChildItem $installRoot -Directory -Filter "Inno Setup*" -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { Join-Path $_.FullName "ISCC.exe" }
+        }
+
         $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     else {
@@ -81,6 +91,6 @@ if (-not $SkipInstaller) {
         }
     }
     else {
-        Write-Warning "Inno Setup 6 was not found. The portable zip is ready; install Inno Setup to build the setup exe."
+        Write-Warning "Inno Setup was not found. The portable zip is ready; install Inno Setup 6 or newer to build the setup exe."
     }
 }

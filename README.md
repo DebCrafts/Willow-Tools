@@ -158,8 +158,8 @@ dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- theme lig
 
 The script publishes Core, the WinUI dashboard, and the CLI into
 `artifacts\WillowTools-<version>\`, copies the sample widget plugin, creates a
-portable zip, and builds the Inno Setup installer when Inno Setup 6 is
-installed. The installer template is `installer\WillowTools.iss`.
+portable zip, and builds the Inno Setup installer when Inno Setup 6 or newer
+is installed. The installer template is `installer\WillowTools.iss`.
 
 GitHub Actions builds the same portable artifact on every push and pull
 request (`.github/workflows/build.yml`).
@@ -187,7 +187,7 @@ WillowTools.sln
 │   ├── publish.ps1                  # Portable build + installer
 │   ├── capture-desktop.ps1          # Win+D desktop capture
 │   └── capture-window.ps1           # Exact-bounds window capture
-├── installer/WillowTools.iss        # Inno Setup 6 script
+├── installer/WillowTools.iss        # Inno Setup 6+ script
 ├── gallery/catalog.json             # Optional remote gallery catalogue
 ├── docs/
 │   ├── WIDGET_PLUGINS.md            # Plugin development guide
