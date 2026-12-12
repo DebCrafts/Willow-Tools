@@ -12,12 +12,16 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
     private readonly WallpaperLibrary _library;
     private readonly IDisplayManager _displayManager;
     private readonly IPlaybackService _playbackService;
+    private readonly ISettingsService _settingsService;
+    private readonly WallpaperPreviewService _previewService;
     private readonly DesktopWallpaperController _desktopWallpaper;
     private readonly ILogger<WallpaperEngine> _logger;
     private readonly Dictionary<int, WallpaperInfo> _active = new();
     private readonly Dictionary<int, LiveWallpaperWindow> _liveWindows = new();
     private readonly string _statePath;
     private readonly object _sync = new();
+    private int _maxFps = 60;
+    private bool _hardwareAcceleration = true;
     private bool _restored;
 
     public event EventHandler<WallpaperChangedEventArgs>? WallpaperChanged;
@@ -28,12 +32,16 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
     public WallpaperEngine(
         IDisplayManager displayManager,
         IPlaybackService playbackService,
+        ISettingsService settingsService,
+        WallpaperPreviewService previewService,
         DesktopWallpaperController desktopWallpaper,
         WallpaperLibrary library,
         ILogger<WallpaperEngine> logger)
     {
         _displayManager = displayManager;
         _playbackService = playbackService;
+        _settingsService = settingsService;
+        _previewService = previewService;
         _desktopWallpaper = desktopWallpaper;
         _library = library;
         _logger = logger;
@@ -43,7 +51,12 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
             "WillowTools",
             "active-wallpapers.json");
 
+        var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+        _maxFps = settings.MaxFps;
+        _hardwareAcceleration = settings.HardwareAcceleration;
+
         _playbackService.PlaybackStateChanged += OnPlaybackStateChanged;
+        _settingsService.SettingsChanged += OnSettingsChanged;
     }
 
     public Task<IReadOnlyList<WallpaperInfo>> GetWallpapersAsync()
@@ -60,6 +73,11 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                 }
             })
             .ToList();
+
+        // Web previews are captured in the background. The first library
+        // refresh gets the glyph fallback; subsequent refreshes pick up the
+        // cached snapshot without blocking the dashboard.
+        _previewService.QueueMissing(wallpapers);
 
         return Task.FromResult<IReadOnlyList<WallpaperInfo>>(wallpapers.AsReadOnly());
     }
@@ -126,7 +144,13 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                 var error = await RunOnUiThreadAsync(async () =>
                 {
                     var window = new LiveWallpaperWindow(_logger);
-                    await window.LoadAsync(applied, monitorIndex, bounds);
+                    await window.LoadAsync(applied, monitorIndex, bounds, _maxFps, _hardwareAcceleration);
+
+                    if (!_playbackService.IsPlaying(monitorIndex))
+                    {
+                        window.Pause();
+                    }
+
                     lock (_sync)
                     {
                         _liveWindows[monitorIndex] = window;
@@ -252,6 +276,7 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
     public void Dispose()
     {
         _playbackService.PlaybackStateChanged -= OnPlaybackStateChanged;
+        _settingsService.SettingsChanged -= OnSettingsChanged;
         List<LiveWallpaperWindow> windows;
         lock (_sync)
         {
@@ -265,6 +290,34 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         }
 
         GC.SuppressFinalize(this);
+    }
+
+    private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
+    {
+        if (e.Section is not ("All" or "Performance"))
+        {
+            return;
+        }
+
+        var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+        _maxFps = settings.MaxFps;
+        _hardwareAcceleration = settings.HardwareAcceleration;
+
+        List<LiveWallpaperWindow> windows;
+        lock (_sync)
+        {
+            windows = _liveWindows.Values.ToList();
+        }
+
+        foreach (var window in windows)
+        {
+            var target = window;
+            _ = RunOnUiThreadAsync(() =>
+            {
+                target.SetFrameRate(_maxFps);
+                return Task.CompletedTask;
+            });
+        }
     }
 
     private void OnPlaybackStateChanged(object? sender, PlaybackStateChangedEventArgs e)

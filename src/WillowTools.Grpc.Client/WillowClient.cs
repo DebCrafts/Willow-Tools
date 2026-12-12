@@ -134,7 +134,7 @@ public sealed class WillowClient : IDisposable
         return result.Widgets.ToList();
     }
 
-    public async Task<OperationResult> LoadWidgetAsync(string widgetId, int monitorIndex, double x = 0, double y = 0, double width = 0, double height = 0)
+    public async Task<OperationResult> LoadWidgetAsync(string widgetId, int monitorIndex, double x = 0, double y = 0, double width = 0, double height = 0, bool autoPlace = true)
     {
         var result = await Widgets.LoadWidgetAsync(new GrpcCommon.LoadWidgetRequest
         {
@@ -143,7 +143,8 @@ public sealed class WillowClient : IDisposable
             X = x,
             Y = y,
             Width = width,
-            Height = height
+            Height = height,
+            AutoPlace = autoPlace
         });
         return new OperationResult { Success = result.Success, Message = result.Message };
     }
@@ -151,6 +152,16 @@ public sealed class WillowClient : IDisposable
     public async Task<OperationResult> UnloadWidgetAsync(string widgetId)
     {
         var result = await Widgets.UnloadWidgetAsync(new GrpcCommon.UnloadWidgetRequest { WidgetId = widgetId });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<OperationResult> SetWidgetLockedAsync(string widgetId, bool locked)
+    {
+        var result = await Widgets.SetWidgetLockedAsync(new GrpcCommon.SetWidgetLockedRequest
+        {
+            WidgetId = widgetId,
+            Locked = locked
+        });
         return new OperationResult { Success = result.Success, Message = result.Message };
     }
 

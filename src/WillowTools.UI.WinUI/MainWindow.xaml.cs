@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -137,10 +138,13 @@ public sealed partial class MainWindow : Window
     {
         tag = NormalizePage(tag);
 
-        foreach (var item in NavView.MenuItems)
+        var navigationItems = NavView.MenuItems
+            .Concat(NavView.FooterMenuItems)
+            .OfType<NavigationViewItem>();
+
+        foreach (var navItem in navigationItems)
         {
-            if (item is NavigationViewItem navItem &&
-                string.Equals(navItem.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(navItem.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
             {
                 if (!ReferenceEquals(NavView.SelectedItem, navItem))
                 {

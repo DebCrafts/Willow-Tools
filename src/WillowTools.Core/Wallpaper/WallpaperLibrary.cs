@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -59,11 +60,13 @@ public sealed class WallpaperLibrary
                 }
                 else if (type == WallpaperType.Video)
                 {
-                    result.Add(CreateWallpaper(path, type, TryGetVideoThumbnail(path)));
+                    // Scanning stays fast: missing frames are extracted on a
+                    // background STA thread by WallpaperPreviewService.
+                    result.Add(CreateWallpaper(path, type, GetVideoThumbnail(path)));
                 }
                 else
                 {
-                    result.Add(CreateWallpaper(path, type, null, ReadWebName(path)));
+                    result.Add(CreateWallpaper(path, type, GetWebThumbnail(path), ReadWebName(path)));
                 }
             }
 
@@ -135,6 +138,14 @@ public sealed class WallpaperLibrary
         return "wp-" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 
+    /// <summary>
+    /// The JPEG cache location used for image, video and web thumbnails.
+    /// </summary>
+    public string GetCachedThumbnailPath(string sourcePath)
+    {
+        return Path.Combine(ThumbnailPath, CreateIdForPath(sourcePath) + ".jpg");
+    }
+
     private static WallpaperInfo CreateWallpaper(string path, WallpaperType type, string? thumbnail, string? displayName = null)
     {
         return new WallpaperInfo
@@ -194,8 +205,7 @@ public sealed class WallpaperLibrary
     {
         try
         {
-            var id = CreateIdForPath(imagePath);
-            var thumbnail = Path.Combine(ThumbnailPath, id + ".jpg");
+            var thumbnail = GetCachedThumbnailPath(imagePath);
             var source = new FileInfo(imagePath);
             var cached = new FileInfo(thumbnail);
             if (cached.Exists && cached.LastWriteTimeUtc >= source.LastWriteTimeUtc)
@@ -214,11 +224,161 @@ public sealed class WallpaperLibrary
         }
     }
 
-    private string? TryGetVideoThumbnail(string videoPath)
+    private string? GetVideoThumbnail(string videoPath)
     {
-        // Windows shell thumbnails are intentionally not extracted yet: pulling
-        // them in requires COM shell interop. The UI renders a video badge instead.
-        return null;
+        try
+        {
+            var thumbnail = GetCachedThumbnailPath(videoPath);
+            var source = new FileInfo(videoPath);
+            var cached = new FileInfo(thumbnail);
+            return cached.Exists && cached.LastWriteTimeUtc >= source.LastWriteTimeUtc
+                ? thumbnail
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Extracts a representative video frame through the Windows shell. This
+    /// can take several seconds on a cold codec, so callers should run it off
+    /// the UI and RPC threads.
+    /// </summary>
+    public string? CreateVideoThumbnail(string videoPath)
+    {
+        try
+        {
+            var thumbnail = GetCachedThumbnailPath(videoPath);
+            var source = new FileInfo(videoPath);
+            var cached = new FileInfo(thumbnail);
+            if (cached.Exists && cached.LastWriteTimeUtc >= source.LastWriteTimeUtc)
+            {
+                return thumbnail;
+            }
+
+            return TryExtractShellThumbnail(videoPath, thumbnail, 480, 270)
+                ? thumbnail
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? GetWebThumbnail(string webPath)
+    {
+        try
+        {
+            var thumbnail = GetCachedThumbnailPath(webPath);
+            if (!File.Exists(thumbnail))
+            {
+                return null;
+            }
+
+            var sourceTime = File.GetLastWriteTimeUtc(webPath);
+            var url = ReadWebUrl(webPath);
+            if (!string.IsNullOrWhiteSpace(url) &&
+                Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                uri.IsFile &&
+                File.Exists(uri.LocalPath))
+            {
+                var pageTime = File.GetLastWriteTimeUtc(uri.LocalPath);
+                if (pageTime > sourceTime)
+                {
+                    sourceTime = pageTime;
+                }
+            }
+
+            return File.GetLastWriteTimeUtc(thumbnail) >= sourceTime ? thumbnail : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Asks the Windows shell thumbnail provider for a representative video
+    /// frame. Shell providers can require STA and may block on a broken codec,
+    /// so the work runs on a short-lived STA thread with a timeout.
+    /// </summary>
+    private static bool TryExtractShellThumbnail(string source, string destination, int width, int height)
+    {
+        var extracted = false;
+        var thread = new Thread(() =>
+        {
+            IShellItemImageFactory? factory = null;
+            var bitmapHandle = IntPtr.Zero;
+
+            try
+            {
+                var iid = typeof(IShellItemImageFactory).GUID;
+                if (SHCreateItemFromParsingName(source, IntPtr.Zero, ref iid, out factory) != 0 ||
+                    factory == null)
+                {
+                    return;
+                }
+
+                var size = new SIZE { cx = width, cy = height };
+                var flags = SIIGBF.ThumbnailOnly | SIIGBF.BiggerSizeOk;
+                var hr = factory.GetImage(size, flags, out bitmapHandle);
+                if (hr != 0 || bitmapHandle == IntPtr.Zero)
+                {
+                    if (bitmapHandle != IntPtr.Zero)
+                    {
+                        DeleteObject(bitmapHandle);
+                        bitmapHandle = IntPtr.Zero;
+                    }
+
+                    hr = factory.GetImage(size, SIIGBF.ResizeToFit | SIIGBF.BiggerSizeOk, out bitmapHandle);
+                }
+
+                if (hr != 0 || bitmapHandle == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                using var image = Image.FromHbitmap(bitmapHandle);
+                using var resized = Resize(image, width, height);
+                resized.Save(destination, ImageFormat.Jpeg);
+                extracted = true;
+            }
+            catch
+            {
+                // A missing codec or a shell provider failure just means the
+                // card keeps its video glyph.
+            }
+            finally
+            {
+                if (bitmapHandle != IntPtr.Zero)
+                {
+                    DeleteObject(bitmapHandle);
+                }
+
+                if (factory != null)
+                {
+                    Marshal.FinalReleaseComObject(factory);
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Willow video thumbnail"
+        };
+
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+
+        if (!thread.Join(TimeSpan.FromSeconds(6)))
+        {
+            return false;
+        }
+
+        return extracted && File.Exists(destination);
     }
 
     private void EnsureSeedWallpapers()
@@ -341,4 +501,45 @@ public sealed class WallpaperLibrary
         graphics.DrawImage(image, 0, 0, width, height);
         return bitmap;
     }
+
+    [Flags]
+    private enum SIIGBF
+    {
+        ResizeToFit = 0x00,
+        BiggerSizeOk = 0x01,
+        MemoryOnly = 0x02,
+        IconOnly = 0x04,
+        ThumbnailOnly = 0x08,
+        InCacheOnly = 0x10,
+        CropToSquare = 0x20,
+        WideThumbnails = 0x40,
+        IconBackground = 0x80,
+        ScaleUp = 0x100
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SIZE
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [ComImport]
+    [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(SIZE size, SIIGBF flags, out IntPtr phbm);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(
+        [MarshalAs(UnmanagedType.LPWStr)] string path,
+        IntPtr bindingContext,
+        ref Guid interfaceId,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory shellItem);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool DeleteObject(IntPtr objectHandle);
 }

@@ -15,23 +15,28 @@ public partial class WidgetWindow : Window
 {
     private readonly WidgetInfo _widget;
     private readonly Action<WidgetInfo, double, double> _onMoved;
+    private readonly Action<WidgetInfo, bool> _onLockChanged;
     private readonly Action<WidgetInfo> _onClose;
     private readonly bool _baseTopmost;
     private DispatcherTimer? _desktopTimer;
     private bool _forcedTopmost;
     private bool _isClosed;
+    private bool _locked;
 
     public WidgetWindow(
         WidgetInfo widget,
         FrameworkElement content,
         Action<WidgetInfo, double, double> onMoved,
+        Action<WidgetInfo, bool> onLockChanged,
         Action<WidgetInfo> onClose)
     {
         InitializeComponent();
 
         _widget = widget;
         _onMoved = onMoved;
+        _onLockChanged = onLockChanged;
         _onClose = onClose;
+        _locked = widget.Locked;
         _baseTopmost = widget.Layer >= 2;
         ContentHost.Content = content;
 
@@ -46,12 +51,30 @@ public partial class WidgetWindow : Window
         var menu = new ContextMenu();
         var closeItem = new MenuItem { Header = "Close widget" };
         closeItem.Click += (_, _) => Close();
-        var lockItem = new MenuItem { Header = "Click-through", IsCheckable = true, IsChecked = widget.ClickThrough };
-        lockItem.Click += (_, _) => SetClickThrough(lockItem.IsChecked);
-        menu.Items.Add(lockItem);
+
+        var lockPositionItem = new MenuItem
+        {
+            Header = "Lock position",
+            IsCheckable = true,
+            IsChecked = _locked
+        };
+        lockPositionItem.Click += (_, _) => SetLocked(lockPositionItem.IsChecked);
+
+        var clickThroughItem = new MenuItem
+        {
+            Header = "Click-through",
+            IsCheckable = true,
+            IsChecked = widget.ClickThrough
+        };
+        clickThroughItem.Click += (_, _) => SetClickThrough(clickThroughItem.IsChecked);
+
+        menu.Items.Add(lockPositionItem);
+        menu.Items.Add(clickThroughItem);
         menu.Items.Add(new Separator());
         menu.Items.Add(closeItem);
         RootBorder.ContextMenu = menu;
+
+        SetLocked(_locked, notify: false);
 
         MouseLeftButtonDown += OnMouseLeftButtonDown;
         SourceInitialized += (_, _) =>
@@ -118,32 +141,43 @@ public partial class WidgetWindow : Window
         }
         else if (_forcedTopmost)
         {
+            // Drop back into the normal z-order. Pushing the window to
+            // HWND_BOTTOM puts it below the desktop wallpaper and hides it.
             _forcedTopmost = false;
             Topmost = false;
-            NativeMethods.SetWindowPos(
-                handle,
-                NativeMethods.HWND_BOTTOM,
-                0,
-                0,
-                0,
-                0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         }
     }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed)
+        if (_locked || e.ButtonState != MouseButtonState.Pressed)
         {
-            try
-            {
-                DragMove();
-                _onMoved(_widget, Left, Top);
-            }
-            catch (InvalidOperationException)
-            {
-                // DragMove can fail if the mouse button was released quickly.
-            }
+            return;
+        }
+
+        try
+        {
+            DragMove();
+            _onMoved(_widget, Left, Top);
+        }
+        catch (InvalidOperationException)
+        {
+            // DragMove can fail if the mouse button was released quickly.
+        }
+    }
+
+    /// <summary>
+    /// Locks or unlocks the widget position. Called from the context menu and
+    /// from Core when a profile restores a locked layout.
+    /// </summary>
+    public void SetLocked(bool locked, bool notify = true)
+    {
+        _locked = locked;
+        LockBadge.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+
+        if (notify)
+        {
+            _onLockChanged(_widget, locked);
         }
     }
 

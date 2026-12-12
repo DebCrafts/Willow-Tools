@@ -52,6 +52,12 @@ try
             Console.WriteLine(result.Message);
             break;
         }
+        case "widgets" when args.Length >= 4 && args[1].Equals("lock", StringComparison.OrdinalIgnoreCase):
+        {
+            var result = await client.SetWidgetLockedAsync(args[2], bool.Parse(args[3]));
+            Console.WriteLine(result.Message);
+            break;
+        }
         case "widgets" when args.Length >= 3 && args[1].Equals("import", StringComparison.OrdinalIgnoreCase):
         {
             var result = await client.ImportRainmeterSkinAsync(args[2]);
@@ -208,7 +214,7 @@ static async Task PrintWidgetsAsync(WillowClient client)
 {
     foreach (var widget in await client.GetWidgetsAsync())
     {
-        Console.WriteLine($"{widget.Id}\t{widget.Type}\t{(widget.IsActive ? "*" : " ")}\t{widget.Name}\tmonitor={widget.MonitorIndex}\t{widget.X},{widget.Y}");
+        Console.WriteLine($"{widget.Id}\t{widget.Type}\t{(widget.IsActive ? "*" : " ")}\t{widget.Name}\tmonitor={widget.MonitorIndex}\t{widget.X},{widget.Y}\t{(widget.Locked ? "locked" : "unlocked")}");
     }
 }
 

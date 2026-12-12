@@ -108,6 +108,10 @@
                             <FontIcon Glyph="&#xE7C4;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
+                </NavigationView.MenuItems>
+
+                <NavigationView.FooterMenuItems>
+                    <NavigationViewItemSeparator />
                     <NavigationViewItem Content="Profiles" Tag="profiles">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE8F1;" />
@@ -118,7 +122,7 @@
                             <FontIcon Glyph="&#xE713;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
-                </NavigationView.MenuItems>
+                </NavigationView.FooterMenuItems>
 
                 <Grid>
                     <Grid.RowDefinitions>

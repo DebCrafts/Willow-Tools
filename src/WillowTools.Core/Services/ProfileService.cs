@@ -116,6 +116,7 @@ public sealed class ProfileService : IProfileService, IDisposable
                         Height = w.Height,
                         Opacity = w.Opacity,
                         ClickThrough = w.ClickThrough,
+                        Locked = w.Locked,
                         Layer = w.Layer,
                         Config = w.Config.ToDictionary(pair => pair.Key, pair => pair.Value)
                     })
@@ -224,10 +225,17 @@ public sealed class ProfileService : IProfileService, IDisposable
                     widget.Y,
                     widget.Width,
                     widget.Height,
-                    config);
+                    config,
+                    autoPlace: false);
                 if (!result.Success)
                 {
                     errors.Add(widget.Id);
+                    continue;
+                }
+
+                if (widget.Locked)
+                {
+                    await _widgetHostService.SetWidgetLockedAsync(widget.Id, true);
                 }
             }
 
@@ -563,6 +571,8 @@ public sealed class ProfileService : IProfileService, IDisposable
         public double Opacity { get; set; } = 1;
 
         public bool ClickThrough { get; set; }
+
+        public bool Locked { get; set; }
 
         public int Layer { get; set; } = 1;
 

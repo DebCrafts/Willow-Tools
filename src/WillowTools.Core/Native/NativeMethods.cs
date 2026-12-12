@@ -79,6 +79,9 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool IsWindowVisible(IntPtr hWnd);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
@@ -180,6 +183,32 @@ internal static class NativeMethods
 
     [DllImport("shell32.dll", SetLastError = true)]
     public static extern IntPtr SHAppBarMessage(int dwMessage, ref APPBARDATA pData);
+
+    // ------------------------------------------------------------------
+    // Power state
+    // ------------------------------------------------------------------
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+    /// <summary>
+    /// True when the machine is running on battery rather than AC power.
+    /// </summary>
+    public static bool IsOnBattery()
+    {
+        return GetSystemPowerStatus(out var status) && status.ACLineStatus == 0;
+    }
 
     // ------------------------------------------------------------------
     // Desktop icons

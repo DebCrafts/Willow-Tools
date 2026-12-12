@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -60,6 +61,40 @@ internal static class Ui
         catch (Exception ex)
         {
             Debug.WriteLine($"Thumbnail load failed for {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the URL or local page path from a .webs metadata file.
+    /// </summary>
+    public static string? ReadWebUrl(string? path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return null;
+            }
+
+            var text = File.ReadAllText(path).Trim();
+            if (text.StartsWith('{'))
+            {
+                using var document = JsonDocument.Parse(text);
+                foreach (var name in new[] { "url", "Url", "URL" })
+                {
+                    if (document.RootElement.TryGetProperty(name, out var url))
+                    {
+                        return url.GetString();
+                    }
+                }
+            }
+
+            return text.Length > 0 ? text : null;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not read web wallpaper metadata {path}: {ex.Message}");
             return null;
         }
     }
@@ -262,6 +297,11 @@ public sealed class WallpaperCardItem
     public required string Name { get; init; }
     public required string TypeLabel { get; init; }
     public required string Glyph { get; init; }
+    public required GrpcCommon.WallpaperType WallpaperType { get; init; }
+    public required string SourcePath { get; init; }
+    public string? ThumbnailPath { get; init; }
+    public string? WebUrl { get; init; }
+    public bool IsSolid { get; init; }
     public ImageSource? Thumbnail { get; init; }
     public Visibility ThumbnailVisibility => Thumbnail == null ? Visibility.Collapsed : Visibility.Visible;
     public Visibility GlyphVisibility => Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
@@ -273,6 +313,29 @@ public sealed class WallpaperCardItem
         ? new SolidColorBrush(Windows.UI.Color.FromArgb(150, 143, 203, 161))
         : new SolidColorBrush(Windows.UI.Color.FromArgb(34, 255, 255, 255));
     public string StatusLabel => IsActive ? "On your desktop" : string.Empty;
+    public string TypeBadge => IsSolid
+        ? "COLOUR"
+        : WallpaperType switch
+        {
+            GrpcCommon.WallpaperType.Video => "VIDEO",
+            GrpcCommon.WallpaperType.Web => "WEB",
+            GrpcCommon.WallpaperType.Gif => "GIF",
+            GrpcCommon.WallpaperType.Slideshow => "SLIDESHOW",
+            GrpcCommon.WallpaperType.Application => "APP",
+            _ => "IMAGE"
+        };
+    public string TypeGlyph => Glyph;
+    public string PreviewHint => IsSolid
+        ? "Click to inspect this solid colour"
+        : WallpaperType switch
+        {
+            GrpcCommon.WallpaperType.Video => "Click to play a muted, looping preview",
+            GrpcCommon.WallpaperType.Web => "Click to see the rendered web wallpaper",
+            GrpcCommon.WallpaperType.Gif => "Click to play the full animation",
+            GrpcCommon.WallpaperType.Slideshow => "Click to preview the slideshow",
+            GrpcCommon.WallpaperType.Application => "Click to inspect this application wallpaper",
+            _ => "Click to inspect the full image"
+        };
 }
 
 public sealed class WidgetCardItem

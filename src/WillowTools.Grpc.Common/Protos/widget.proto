@@ -21,6 +21,7 @@ message WidgetInfo {
   int32 layer = 12; // 0=Desktop, 1=Normal, 2=Topmost
   bool is_active = 13;
   map<string, string> config = 14;
+  bool locked = 15;
 }
 
 message WidgetList {
@@ -35,10 +36,16 @@ message LoadWidgetRequest {
   double width = 5;
   double height = 6;
   map<string, string> config = 7;
+  bool auto_place = 8;
 }
 
 message UnloadWidgetRequest {
   string widget_id = 1;
+}
+
+message SetWidgetLockedRequest {
+  string widget_id = 1;
+  bool locked = 2;
 }
 
 message UpdateWidgetConfigRequest {
@@ -58,6 +65,7 @@ enum WidgetUpdateType {
   WIDGET_UPDATE_CONFIG_CHANGED = 2;
   WIDGET_UPDATE_POSITION_CHANGED = 3;
   WIDGET_UPDATE_ERROR = 4;
+  WIDGET_UPDATE_LOCK_CHANGED = 5;
 }
 
 message ImportRainmeterRequest {
@@ -70,6 +78,7 @@ service WidgetService {
   rpc LoadWidget(LoadWidgetRequest) returns (OperationResult);
   rpc UnloadWidget(UnloadWidgetRequest) returns (OperationResult);
   rpc UpdateWidgetConfig(UpdateWidgetConfigRequest) returns (OperationResult);
+  rpc SetWidgetLocked(SetWidgetLockedRequest) returns (OperationResult);
   rpc SubscribeWidgetUpdates(Empty) returns (stream WidgetUpdateEvent);
   rpc ImportRainmeterSkin(ImportRainmeterRequest) returns (OperationResult);
 }

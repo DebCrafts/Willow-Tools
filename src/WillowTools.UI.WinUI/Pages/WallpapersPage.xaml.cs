@@ -7,9 +7,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using WillowTools.Common;
 using WillowTools.Grpc.Client;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 using GrpcCommon = WillowTools.Grpc.Common;
@@ -22,6 +26,9 @@ public sealed partial class WallpapersPage : Page
     private readonly ObservableCollection<WallpaperCardItem> _items = new();
     private readonly List<GrpcCommon.WallpaperInfo> _all = new();
     private bool _loading;
+    private bool _previewOpen;
+    private bool _scheduledPreviewRefresh;
+    private int _previewRefreshAttempts;
 
     public WallpapersPage()
     {
@@ -114,12 +121,51 @@ public sealed partial class WallpapersPage : Page
 
         CountText.Text = filtered.Count == 1 ? "1 wallpaper" : $"{filtered.Count} wallpapers";
         EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Snapshots and video frames are rendered by Core in the background.
+        // Refresh a few times so the cards upgrade from glyphs to real
+        // previews without the user having to press refresh.
+        if (!_scheduledPreviewRefresh &&
+            filtered.Any(w => w.Type is GrpcCommon.WallpaperType.Web or GrpcCommon.WallpaperType.Video &&
+                              string.IsNullOrWhiteSpace(w.ThumbnailPath)))
+        {
+            _scheduledPreviewRefresh = true;
+            _ = RefreshPreviewsAsync();
+        }
+    }
+
+    private async Task RefreshPreviewsAsync()
+    {
+        try
+        {
+            while (IsLoaded &&
+                   _previewRefreshAttempts < 8 &&
+                   _all.Any(w => w.Type is GrpcCommon.WallpaperType.Web or GrpcCommon.WallpaperType.Video &&
+                                 string.IsNullOrWhiteSpace(w.ThumbnailPath)))
+            {
+                await Task.Delay(_previewRefreshAttempts == 0 ? 3500 : 5000);
+                if (!IsLoaded)
+                {
+                    return;
+                }
+
+                _previewRefreshAttempts++;
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            _scheduledPreviewRefresh = false;
+        }
     }
 
     private static WallpaperCardItem ToCard(GrpcCommon.WallpaperInfo wallpaper)
     {
+        var isSolid = wallpaper.Properties.ContainsKey("solid");
         var thumbnail = Ui.LoadThumbnail(wallpaper.ThumbnailPath);
-        if (thumbnail == null && !wallpaper.Properties.ContainsKey("solid"))
+        if (thumbnail == null &&
+            !isSolid &&
+            wallpaper.Type is GrpcCommon.WallpaperType.Image or GrpcCommon.WallpaperType.Gif)
         {
             thumbnail = Ui.LoadThumbnail(wallpaper.Path);
         }
@@ -136,10 +182,250 @@ public sealed partial class WallpapersPage : Page
             Name = wallpaper.Name,
             TypeLabel = typeLabel,
             Glyph = Ui.WallpaperGlyph(wallpaper.Type),
+            WallpaperType = wallpaper.Type,
+            SourcePath = wallpaper.Path,
+            ThumbnailPath = string.IsNullOrWhiteSpace(wallpaper.ThumbnailPath)
+                ? null
+                : wallpaper.ThumbnailPath,
+            WebUrl = wallpaper.Type == GrpcCommon.WallpaperType.Web
+                ? Ui.ReadWebUrl(wallpaper.Path)
+                : null,
+            IsSolid = isSolid,
             Thumbnail = thumbnail,
             TileBrush = Ui.CreateTileBrush(wallpaper),
             IsActive = wallpaper.IsActive
         };
+    }
+
+    private void OnCardPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card)
+        {
+            return;
+        }
+
+        if (card.RenderTransform is ScaleTransform scale)
+        {
+            scale.ScaleX = 1.02;
+            scale.ScaleY = 1.02;
+        }
+
+        if (FindDescendantByName(card, "PreviewOverlay") is { } overlay)
+        {
+            overlay.Opacity = 1;
+        }
+    }
+
+    private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement card)
+        {
+            return;
+        }
+
+        if (card.RenderTransform is ScaleTransform scale)
+        {
+            scale.ScaleX = 1;
+            scale.ScaleY = 1;
+        }
+
+        if (FindDescendantByName(card, "PreviewOverlay") is { } overlay)
+        {
+            overlay.Opacity = 0;
+        }
+    }
+
+    private async void OnPreviewTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (_previewOpen ||
+            (sender as FrameworkElement)?.DataContext is not WallpaperCardItem item)
+        {
+            return;
+        }
+
+        var (content, player) = BuildPreview(item);
+        if (content == null)
+        {
+            return;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = item.Name,
+            Content = content,
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+            MaxWidth = 780
+        };
+
+        _previewOpen = true;
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _previewOpen = false;
+            if (player?.MediaPlayer != null)
+            {
+                player.MediaPlayer.Pause();
+            }
+        }
+    }
+
+    private (FrameworkElement? Content, MediaPlayerElement? Player) BuildPreview(WallpaperCardItem item)
+    {
+        if (item.IsSolid)
+        {
+            return (new Border
+            {
+                Width = 700,
+                Height = 394,
+                CornerRadius = new CornerRadius(14),
+                Background = item.TileBrush
+            }, null);
+        }
+
+        if (item.WallpaperType == GrpcCommon.WallpaperType.Video &&
+            File.Exists(item.SourcePath))
+        {
+            var player = new MediaPlayerElement
+            {
+                Width = 700,
+                Height = 394,
+                AutoPlay = true,
+                AreTransportControlsEnabled = false,
+                Stretch = Stretch.UniformToFill
+            };
+
+            var mediaPlayer = new MediaPlayer
+            {
+                IsLoopingEnabled = true,
+                IsMuted = true,
+                AutoPlay = true
+            };
+            mediaPlayer.Source = MediaSource.CreateFromUri(new Uri(item.SourcePath));
+            player.SetMediaPlayer(mediaPlayer);
+            return (player, player);
+        }
+
+        if (item.WallpaperType == GrpcCommon.WallpaperType.Web)
+        {
+            var panel = new StackPanel { Width = 700, Spacing = 8 };
+            var snapshot = Ui.LoadThumbnail(item.ThumbnailPath, 960);
+            if (snapshot != null)
+            {
+                panel.Children.Add(new Image
+                {
+                    Source = snapshot,
+                    Width = 700,
+                    Height = 394,
+                    Stretch = Stretch.UniformToFill
+                });
+            }
+            else
+            {
+                panel.Children.Add(new Border
+                {
+                    Width = 700,
+                    Height = 394,
+                    CornerRadius = new CornerRadius(14),
+                    Background = item.TileBrush,
+                    Child = new FontIcon
+                    {
+                        Glyph = item.Glyph,
+                        FontSize = 42,
+                        Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 169, 198, 179)),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                });
+            }
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Cached first frame. The web wallpaper keeps animating live on your desktop.",
+                Style = (Style)Application.Current.Resources["CaptionStyle"]
+            });
+
+            if (!string.IsNullOrWhiteSpace(item.WebUrl))
+            {
+                var open = new HyperlinkButton { Content = "Open web wallpaper source" };
+                open.Click += (_, _) => OpenWebUrl(item.WebUrl);
+                panel.Children.Add(open);
+            }
+
+            return (panel, null);
+        }
+
+        var source = item.WallpaperType == GrpcCommon.WallpaperType.Gif
+            ? item.SourcePath
+            : item.ThumbnailPath ?? item.SourcePath;
+        var image = Ui.LoadThumbnail(source, 960) ?? Ui.LoadThumbnail(item.ThumbnailPath, 960);
+        if (image != null)
+        {
+            return (new Image
+            {
+                Source = image,
+                Width = 700,
+                MaxHeight = 394,
+                Stretch = Stretch.Uniform
+            }, null);
+        }
+
+        return (new Border
+        {
+            Width = 700,
+            Height = 394,
+            CornerRadius = new CornerRadius(14),
+            Background = item.TileBrush,
+            Child = new FontIcon
+            {
+                Glyph = item.Glyph,
+                FontSize = 42,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 169, 198, 179)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        }, null);
+    }
+
+    private static FrameworkElement? FindDescendantByName(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement element &&
+            string.Equals(element.Name, name, StringComparison.Ordinal))
+        {
+            return element;
+        }
+
+        var children = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < children; index++)
+        {
+            var match = FindDescendantByName(VisualTreeHelper.GetChild(root, index), name);
+            if (match != null)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static void OpenWebUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile)
+        {
+            Ui.OpenPath(uri.LocalPath);
+            return;
+        }
+
+        Ui.OpenUrl(url);
     }
 
     private async void OnApplyClick(object sender, RoutedEventArgs e)

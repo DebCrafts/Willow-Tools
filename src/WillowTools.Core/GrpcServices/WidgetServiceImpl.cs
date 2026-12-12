@@ -33,6 +33,7 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
             Height = w.Height,
             Opacity = w.Opacity,
             ClickThrough = w.ClickThrough,
+            Locked = w.Locked,
             Layer = w.Layer,
             IsActive = w.IsActive,
             Config = { new Dictionary<string, string>(w.Config) }
@@ -49,7 +50,8 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
             request.Y, 
             request.Width, 
             request.Height, 
-            request.Config.ToDictionary(x => x.Key, x => x.Value)).Result;
+            request.Config.ToDictionary(x => x.Key, x => x.Value),
+            request.AutoPlace).Result;
         return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
     }
 
@@ -92,6 +94,7 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
                     Height = args.Widget.Height,
                     Opacity = args.Widget.Opacity,
                     ClickThrough = args.Widget.ClickThrough,
+                    Locked = args.Widget.Locked,
                     Layer = args.Widget.Layer,
                     IsActive = args.Widget.IsActive,
                     Config = { new Dictionary<string, string>(args.Widget.Config) }
@@ -115,6 +118,12 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
         {
             _widgetHost.WidgetUpdated -= handler;
         }
+    }
+
+    public override Task<GrpcCommon.OperationResult> SetWidgetLocked(GrpcCommon.SetWidgetLockedRequest request, ServerCallContext context)
+    {
+        var result = _widgetHost.SetWidgetLockedAsync(request.WidgetId, request.Locked).Result;
+        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
     }
 
     public override Task<GrpcCommon.OperationResult> ImportRainmeterSkin(GrpcCommon.ImportRainmeterRequest request, ServerCallContext context)

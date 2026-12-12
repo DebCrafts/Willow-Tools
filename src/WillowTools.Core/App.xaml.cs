@@ -81,6 +81,8 @@ public partial class App : System.Windows.Application
                 await concreteWallpaperEngine.RestoreStateAsync();
             }
 
+            _host.Services.GetRequiredService<WallpaperPreviewService>().Prewarm();
+
             _trayIcon = _host.Services.GetRequiredService<TrayIcon>();
             Log.Information("Willow Tools Core started successfully");
         }
@@ -155,6 +157,7 @@ public partial class App : System.Windows.Application
 
         builder.Services.AddSingleton<IConfiguration>(builder.Configuration);
         builder.Services.AddSingleton<WallpaperLibrary>();
+        builder.Services.AddSingleton<WallpaperPreviewService>();
         builder.Services.AddSingleton<DesktopWallpaperController>();
         builder.Services.AddSingleton<WallpaperEngine>();
         builder.Services.AddSingleton<Svc.IWallpaperEngine>(sp => sp.GetRequiredService<WallpaperEngine>());
@@ -164,7 +167,8 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<Svc.IWidgetHostService>(sp => sp.GetRequiredService<WidgetHostService>());
         builder.Services.AddSingleton<TaskbarManager>();
         builder.Services.AddSingleton<Svc.ITaskbarManager>(sp => sp.GetRequiredService<TaskbarManager>());
-        builder.Services.AddSingleton<Svc.IPlaybackService, PlaybackService>();
+        builder.Services.AddSingleton<PlaybackService>();
+        builder.Services.AddSingleton<Svc.IPlaybackService>(sp => sp.GetRequiredService<PlaybackService>());
         builder.Services.AddSingleton<Svc.IWatchdogService, WatchdogService>();
         builder.Services.AddSingleton<TrayIcon>();
         builder.Services.AddSingleton<ProfileService>();

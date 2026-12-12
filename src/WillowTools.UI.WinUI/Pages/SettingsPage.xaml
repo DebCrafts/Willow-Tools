@@ -124,7 +124,7 @@
                         <Grid Padding="0,10">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Maximum frame rate" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" />
-                                <TextBlock Text="Applies to video and web wallpapers." Style="{StaticResource CaptionStyle}" />
+                                <TextBlock Text="Caps animated web wallpapers and canvas effects." Style="{StaticResource CaptionStyle}" />
                             </StackPanel>
                             <ComboBox x:Name="MaxFpsCombo"
                                       HorizontalAlignment="Right"

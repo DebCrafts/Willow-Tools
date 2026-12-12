@@ -92,6 +92,7 @@ public class WidgetHostService : IWidgetHostService
                     Opacity = entry.Opacity <= 0 ? 1 : entry.Opacity,
                     Layer = entry.Layer,
                     ClickThrough = entry.ClickThrough,
+                    Locked = entry.Locked,
                     IsActive = true
                 };
 
@@ -117,7 +118,8 @@ public class WidgetHostService : IWidgetHostService
         double y,
         double width,
         double height,
-        IReadOnlyDictionary<string, string>? config = null)
+        IReadOnlyDictionary<string, string>? config = null,
+        bool autoPlace = true)
     {
         if (!_widgets.TryGetValue(widgetId, out var definition))
         {
@@ -148,11 +150,14 @@ public class WidgetHostService : IWidgetHostService
             var margin = 36.0;
             var top = monitors.Y + 72;
             var bottom = monitors.Y + monitors.Height - 24;
-            var finalX = monitors.X + monitors.Width - finalWidth - margin;
-            var finalY = top;
+            var finalX = x;
+            var finalY = y;
 
-            if (x == 0 && y == 0)
+            if (autoPlace)
             {
+                finalX = monitors.X + monitors.Width - finalWidth - margin;
+                finalY = top;
+
                 var activeOnMonitor = _widgets.Values
                     .Where(w => w.IsActive && w.MonitorIndex == Math.Max(0, monitorIndex))
                     .OrderBy(w => w.Y)
@@ -256,6 +261,28 @@ public class WidgetHostService : IWidgetHostService
         return Task.FromResult(OperationResult.Ok($"{widget.Name} config updated"));
     }
 
+    public async Task<OperationResult> SetWidgetLockedAsync(string widgetId, bool locked)
+    {
+        if (!_widgets.TryGetValue(widgetId, out var widget))
+        {
+            return OperationResult.Fail($"Widget not found: {widgetId}");
+        }
+
+        var updated = widget with { Locked = locked };
+        _widgets[widgetId] = updated;
+
+        if (_windows.TryGetValue(widgetId, out var window))
+        {
+            await InvokeOnUiAsync(() => window.SetLocked(locked, notify: false));
+        }
+
+        PersistLayout();
+        WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.LockChanged, updated));
+        return OperationResult.Ok(locked
+            ? $"{widget.Name} position locked"
+            : $"{widget.Name} position unlocked");
+    }
+
     public Task<OperationResult> ImportRainmeterSkinAsync(string skinPath, string destinationFolder)
     {
         try
@@ -348,7 +375,7 @@ public class WidgetHostService : IWidgetHostService
                 throw new InvalidOperationException($"No renderer is available for widget {widget.Id}.");
             }
 
-            var window = new WidgetWindow(widget, content, OnWidgetMoved, OnWidgetClosed);
+            var window = new WidgetWindow(widget, content, OnWidgetMoved, OnWidgetLockChanged, OnWidgetClosed);
             _windows[widget.Id] = window;
             window.Show();
         });
@@ -416,7 +443,7 @@ public class WidgetHostService : IWidgetHostService
 
     private void OnWidgetMoved(WidgetInfo widget, double x, double y)
     {
-        if (!_widgets.TryGetValue(widget.Id, out var current))
+        if (!_widgets.TryGetValue(widget.Id, out var current) || current.Locked)
         {
             return;
         }
@@ -425,6 +452,19 @@ public class WidgetHostService : IWidgetHostService
         _widgets[widget.Id] = updated;
         PersistLayout();
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.PositionChanged, updated));
+    }
+
+    private void OnWidgetLockChanged(WidgetInfo widget, bool locked)
+    {
+        if (!_widgets.TryGetValue(widget.Id, out var current))
+        {
+            return;
+        }
+
+        var updated = current with { Locked = locked };
+        _widgets[widget.Id] = updated;
+        PersistLayout();
+        WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.LockChanged, updated));
     }
 
     private void OnWidgetClosed(WidgetInfo widget)
@@ -707,7 +747,8 @@ public class WidgetHostService : IWidgetHostService
                     Height = w.Height,
                     Opacity = w.Opacity,
                     Layer = w.Layer,
-                    ClickThrough = w.ClickThrough
+                    ClickThrough = w.ClickThrough,
+                    Locked = w.Locked
                 })
                 .ToList();
 
@@ -775,6 +816,7 @@ public class WidgetHostService : IWidgetHostService
         public double Opacity { get; set; } = 1;
         public int Layer { get; set; } = 1;
         public bool ClickThrough { get; set; }
+        public bool Locked { get; set; }
     }
 
     private sealed class ImportedSkin

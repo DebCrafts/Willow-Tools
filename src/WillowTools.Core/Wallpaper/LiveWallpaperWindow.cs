@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -38,6 +39,9 @@ public sealed class LiveWallpaperWindow : IDisposable
     private HwndSource? _host;
     private CoreWebView2Controller? _controller;
     private MonitorBounds _bounds = new(0, 0, 1, 1, 1.0);
+    private int _maxFps = 60;
+    private bool _hardwareAcceleration = true;
+    private bool _paused;
     private bool _disposed;
 
     public LiveWallpaperWindow(ILogger logger)
@@ -56,11 +60,18 @@ public sealed class LiveWallpaperWindow : IDisposable
 
     public WallpaperInfo? Wallpaper { get; private set; }
 
-    public async Task LoadAsync(WallpaperInfo wallpaper, int monitorIndex, MonitorBounds bounds)
+    public async Task LoadAsync(
+        WallpaperInfo wallpaper,
+        int monitorIndex,
+        MonitorBounds bounds,
+        int maxFps = 60,
+        bool hardwareAcceleration = true)
     {
         Wallpaper = wallpaper;
         MonitorIndex = monitorIndex;
         _bounds = bounds;
+        _maxFps = Math.Max(0, maxFps);
+        _hardwareAcceleration = hardwareAcceleration;
 
         var layout = DesktopWorker.Resolve();
         CreateHost(layout);
@@ -69,16 +80,29 @@ public sealed class LiveWallpaperWindow : IDisposable
         Navigate(wallpaper);
     }
 
+    public void SetFrameRate(int maxFps)
+    {
+        _maxFps = Math.Max(0, maxFps);
+        ExecuteScript(
+            $"(() => {{ try {{ sessionStorage.setItem('willow.fps', '{_maxFps}'); }} catch (e) {{}} if (window.__willowSetFps) {{ window.__willowSetFps({_maxFps}); }} }})();");
+        _logger.LogDebug(
+            "Live wallpaper frame cap set to {MaxFps} fps on monitor {Monitor}",
+            _maxFps == 0 ? "unlimited" : _maxFps,
+            MonitorIndex + 1);
+    }
+
     public void Pause()
     {
+        _paused = true;
         ExecuteScript(
-            "(() => { document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch {} }); document.querySelectorAll('*').forEach(e => e.style.animationPlayState = 'paused'); })();");
+            "(() => { if (window.__willowSetPaused) { window.__willowSetPaused(true); } if (typeof window.willowPause === 'function') { try { window.willowPause(); } catch (e) {} } else { document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} }); if (!document.getElementById('willow-pause-style')) { const style = document.createElement('style'); style.id = 'willow-pause-style'; style.textContent = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;}'; document.head.appendChild(style); } } })();");
     }
 
     public void Resume()
     {
+        _paused = false;
         ExecuteScript(
-            "(() => { document.querySelectorAll('video').forEach(v => { try { v.play().catch(() => {}); } catch {} }); document.querySelectorAll('*').forEach(e => e.style.animationPlayState = 'running'); })();");
+            "(() => { if (window.__willowSetPaused) { window.__willowSetPaused(false); } if (typeof window.willowResume === 'function') { try { window.willowResume(); } catch (e) {} } else { document.querySelectorAll('video').forEach(v => { try { v.play().catch(() => {}); } catch (e) {} }); document.getElementById('willow-pause-style')?.remove(); } })();");
     }
 
     public void Reposition(MonitorBounds bounds)
@@ -140,8 +164,16 @@ public sealed class LiveWallpaperWindow : IDisposable
             return;
         }
 
-        var environment = await GetEnvironmentAsync();
-        _controller = await environment.CreateCoreWebView2ControllerAsync(_host.Handle);
+        var environment = await GetSharedEnvironmentAsync(_hardwareAcceleration);
+        await ControllerCreationGate.WaitAsync();
+        try
+        {
+            _controller = await environment.CreateCoreWebView2ControllerAsync(_host.Handle);
+        }
+        finally
+        {
+            ControllerCreationGate.Release();
+        }
         _controller.Bounds = new System.Drawing.Rectangle(0, 0, Math.Max(1, _bounds.Width), Math.Max(1, _bounds.Height));
         _controller.DefaultBackgroundColor = System.Drawing.Color.Black;
         _controller.AllowExternalDrop = false;
@@ -155,6 +187,43 @@ public sealed class LiveWallpaperWindow : IDisposable
         core.Settings.IsSwipeNavigationEnabled = false;
         core.Settings.IsGeneralAutofillEnabled = false;
         core.Settings.IsPasswordAutosaveEnabled = false;
+        core.Settings.IsWebMessageEnabled = true;
+        core.Settings.AreDefaultScriptDialogsEnabled = false;
+
+        // The frame controller overrides requestAnimationFrame before page
+        // scripts run. It keeps all animations behind a single cap and can
+        // freeze JavaScript-driven wallpapers without burning a core.
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildFrameControllerScript(_maxFps));
+
+        core.WebMessageReceived += (_, args) =>
+        {
+            try
+            {
+                var message = args.TryGetWebMessageAsString();
+                if (message.StartsWith("willow:", StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation("Live wallpaper {Monitor}: {Message}", MonitorIndex + 1, message);
+                }
+            }
+            catch
+            {
+                // The page can post non-string messages; they are not used.
+            }
+        };
+
+        core.NavigationCompleted += (_, args) =>
+        {
+            if (!args.IsSuccess)
+            {
+                _logger.LogWarning(
+                    "Live wallpaper {Monitor} navigation failed: {Status}",
+                    MonitorIndex + 1,
+                    args.WebErrorStatus);
+            }
+
+            ExecuteScript(
+                $"(() => {{ if (window.__willowSetFps) window.__willowSetFps({_maxFps}); if (window.__willowSetPaused) window.__willowSetPaused({(_paused ? "true" : "false")}); if ({(_paused ? "true" : "false")} && typeof window.willowPause === 'function') {{ try {{ window.willowPause(); }} catch (e) {{}} }} }})();");
+        };
 
         core.SetVirtualHostNameToFolderMapping(
             "willow.live",
@@ -179,7 +248,43 @@ public sealed class LiveWallpaperWindow : IDisposable
         };
     }
 
-    private static async Task<CoreWebView2Environment> GetEnvironmentAsync()
+    /// <summary>
+    /// WebView2 can transiently reject controller creation while another
+    /// controller in the same process is still initializing. All controller
+    /// creation goes through this gate.
+    /// </summary>
+    internal static SemaphoreSlim ControllerCreationGate { get; } = new(1, 1);
+
+    internal static string BuildBrowserArguments(bool hardwareAcceleration)
+    {
+        var arguments = new StringBuilder();
+        arguments.Append("--autoplay-policy=no-user-gesture-required ");
+        arguments.Append("--disable-background-timer-throttling ");
+        arguments.Append("--disable-renderer-backgrounding ");
+        arguments.Append("--disable-backgrounding-occluded-windows ");
+        arguments.Append("--no-first-run --no-default-browser-check ");
+
+        if (hardwareAcceleration)
+        {
+            // Keep WebView2 on the GPU pipeline and let it use zero-copy
+            // video even on integrated graphics. All animation pacing is
+            // handled by the injected frame controller.
+            arguments.Append("--enable-gpu-rasterization ");
+            arguments.Append("--enable-zero-copy ");
+            arguments.Append("--ignore-gpu-blocklist ");
+            arguments.Append("--enable-accelerated-video-decode ");
+        }
+        else
+        {
+            arguments.Append("--disable-gpu ");
+            arguments.Append("--disable-gpu-compositing ");
+            arguments.Append("--disable-accelerated-video-decode ");
+        }
+
+        return arguments.ToString().Trim();
+    }
+
+    internal static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync(bool hardwareAcceleration = true)
     {
         if (_environment != null)
         {
@@ -191,11 +296,7 @@ public sealed class LiveWallpaperWindow : IDisposable
         {
             if (_environment == null)
             {
-                var options = new CoreWebView2EnvironmentOptions(
-                    "--autoplay-policy=no-user-gesture-required " +
-                    "--disable-background-timer-throttling " +
-                    "--disable-renderer-backgrounding " +
-                    "--disable-backgrounding-occluded-windows");
+                var options = new CoreWebView2EnvironmentOptions(BuildBrowserArguments(hardwareAcceleration));
 
                 var dataPath = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -233,7 +334,7 @@ public sealed class LiveWallpaperWindow : IDisposable
         }
     }
 
-    private string BuildNavigationUrl(CoreWebView2 core, WallpaperInfo wallpaper)
+    internal static string BuildNavigationUrl(CoreWebView2 core, WallpaperInfo wallpaper)
     {
         if (wallpaper.Path.StartsWith("color:", StringComparison.OrdinalIgnoreCase))
         {
@@ -285,7 +386,23 @@ public sealed class LiveWallpaperWindow : IDisposable
 
         var type = wallpaper.Type == WallpaperType.Video ? "video" : "image";
         var source = "https://willow.media/" + Uri.EscapeDataString(Path.GetFileName(wallpaper.Path));
-        return $"https://willow.live/wallpaper.html?type={type}&src={Uri.EscapeDataString(source)}";
+        var still = string.Empty;
+
+        // Chromium animates GIFs even when every CSS animation is paused.
+        // The extracted first frame lets the player show a frozen still while
+        // the playback policy is active.
+        if (wallpaper.Type == WallpaperType.Gif &&
+            !string.IsNullOrWhiteSpace(wallpaper.ThumbnailPath) &&
+            File.Exists(wallpaper.ThumbnailPath))
+        {
+            var relative = Path.GetRelativePath(folder, wallpaper.ThumbnailPath).Replace('\\', '/');
+            var stillSource = "https://willow.media/" + string.Join(
+                "/",
+                relative.Split('/').Select(Uri.EscapeDataString));
+            still = "&still=" + Uri.EscapeDataString(stillSource);
+        }
+
+        return $"https://willow.live/wallpaper.html?type={type}&src={Uri.EscapeDataString(source)}{still}";
     }
 
     private void ShowError(string title, string message)
@@ -370,6 +487,110 @@ public sealed class LiveWallpaperWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Installs a single requestAnimationFrame controller. Animation callbacks
+    /// are queued, delivered at most at the configured frame rate, and held
+    /// while playback is paused. It is installed before the wallpaper's own
+    /// scripts, so three.js, canvas loops and custom rAF loops all obey it.
+    /// </summary>
+    private static string BuildFrameControllerScript(int maxFps)
+    {
+        return $$"""
+            (() => {
+              if (window.__willowFrameControllerInstalled) { return; }
+              window.__willowFrameControllerInstalled = true;
+
+              const nativeRaf = window.requestAnimationFrame.bind(window);
+              const pending = new Map();
+              let nextId = 1;
+              let fps = {{Math.Max(0, maxFps)}};
+              let paused = false;
+              let lastFrame = 0;
+              let scheduled = false;
+              let renderedFrames = 0;
+              let measuredAt = performance.now();
+
+              try {
+                const stored = Number(sessionStorage.getItem('willow.fps'));
+                if (Number.isFinite(stored) && stored >= 0) { fps = stored; }
+              } catch (e) {}
+
+              function schedule() {
+                if (scheduled || paused || pending.size === 0) { return; }
+                scheduled = true;
+                nativeRaf(tick);
+              }
+
+              function tick(timestamp) {
+                scheduled = false;
+                if (paused) { return; }
+
+                if (fps > 0 && lastFrame > 0) {
+                  const interval = 1000 / fps;
+                  if (timestamp - lastFrame < interval - 1) {
+                    schedule();
+                    return;
+                  }
+                }
+
+                lastFrame = timestamp;
+                const callbacks = Array.from(pending.values());
+                pending.clear();
+                if (callbacks.length > 0) { renderedFrames++; }
+
+                for (const callback of callbacks) {
+                  try { callback(timestamp); } catch (error) { console.error(error); }
+                }
+
+                schedule();
+              }
+
+              window.requestAnimationFrame = function (callback) {
+                const id = nextId++;
+                pending.set(id, callback);
+                schedule();
+                return id;
+              };
+
+              window.cancelAnimationFrame = function (id) {
+                pending.delete(id);
+              };
+
+              window.__willowSetFps = function (value) {
+                const next = Number(value);
+                fps = Number.isFinite(next) && next >= 0 ? next : 0;
+                lastFrame = 0;
+                try { sessionStorage.setItem('willow.fps', String(fps)); } catch (e) {}
+                schedule();
+              };
+
+              window.__willowSetPaused = function (value) {
+                paused = Boolean(value);
+                if (!paused) { lastFrame = 0; schedule(); }
+              };
+
+              window.__willowFps = function () { return fps; };
+              window.__willowIsPaused = function () { return paused; };
+
+              try { sessionStorage.setItem('willow.fps', String(fps)); } catch (e) {}
+
+              setInterval(function () {
+                const seconds = (performance.now() - measuredAt) / 1000;
+                if (seconds < 4) { return; }
+                const rate = seconds > 0 ? renderedFrames / seconds : 0;
+                if (renderedFrames > 0) {
+                  const message = 'willow: ' + rate.toFixed(1) + ' fps delivered (cap ' +
+                    (fps > 0 ? fps : 'unlimited') + ')' + (paused ? ' [paused]' : '');
+                  console.info(message);
+                  try { window.chrome?.webview?.postMessage(message); } catch (e) {}
+                }
+                renderedFrames = 0;
+                measuredAt = performance.now();
+              }, 5000);
+            })();
+            """;
+    }
+
     private void WritePlayerPage()
     {
         var page = """
@@ -391,6 +612,7 @@ public sealed class LiveWallpaperWindow : IDisposable
                 const type = query.get('type');
                 const src = query.get('src');
                 const color = query.get('color');
+                const still = query.get('still');
                 let media = null;
 
                 if (type === 'video' && src) {
@@ -422,18 +644,29 @@ public sealed class LiveWallpaperWindow : IDisposable
                   document.querySelectorAll('video').forEach(function (video) {
                     try { video.pause(); } catch (e) {}
                   });
-                  document.querySelectorAll('*').forEach(function (element) {
-                    element.style.animationPlayState = 'paused';
-                  });
+
+                  if (!document.getElementById('willow-pause-style')) {
+                    const style = document.createElement('style');
+                    style.id = 'willow-pause-style';
+                    style.textContent = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;}';
+                    document.head.appendChild(style);
+                  }
+
+                  // A GIF keeps animating in Chromium regardless of CSS, so
+                  // swap it for the cached first frame while paused.
+                  if (type === 'image' && still && media) {
+                    document.body.style.background = '#000 url("' + still + '") center / cover no-repeat';
+                    media.style.visibility = 'hidden';
+                  }
                 };
 
                 window.willowResume = function () {
                   document.querySelectorAll('video').forEach(function (video) {
                     try { video.play().catch(function () {}); } catch (e) {}
                   });
-                  document.querySelectorAll('*').forEach(function (element) {
-                    element.style.animationPlayState = 'running';
-                  });
+                  document.getElementById('willow-pause-style')?.remove();
+                  document.body.style.background = '#000';
+                  if (media) { media.style.visibility = 'visible'; }
                 };
               })();
             </script>
