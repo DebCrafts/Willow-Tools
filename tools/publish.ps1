@@ -31,6 +31,31 @@ Invoke-Publish (Join-Path $root "src\WillowTools.Core\WillowTools.Core.csproj")
 Invoke-Publish (Join-Path $root "src\WillowTools.UI.WinUI\WillowTools.UI.WinUI.csproj")
 Invoke-Publish (Join-Path $root "tools\WillowTools.Cli\WillowTools.Cli.csproj")
 
+# The WinUI publish flattens the native WebView2 WinRT component over Core's
+# managed Microsoft.Web.WebView2.Core.dll (same file name). Images do not need
+# WebView2, but GIF, video and web wallpapers do, so restore the managed
+# assembly that Core was built against and fail the build if it is invalid.
+$coreWebView2 = Join-Path $root "src\WillowTools.Core\bin\x64\$Configuration\net9.0-windows\win-x64\Microsoft.Web.WebView2.Core.dll"
+if (-not (Test-Path $coreWebView2)) {
+    $coreWebView2 = Get-ChildItem (Join-Path $root "src\WillowTools.Core\bin\x64\$Configuration") `
+        -Recurse -Filter "Microsoft.Web.WebView2.Core.dll" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $coreWebView2) {
+    throw "Could not find the managed Microsoft.Web.WebView2.Core.dll in the Core build output."
+}
+
+$publishedWebView2 = Join-Path $out "Microsoft.Web.WebView2.Core.dll"
+Copy-Item $coreWebView2 $publishedWebView2 -Force
+try {
+    $webView2Assembly = [Reflection.AssemblyName]::GetAssemblyName($publishedWebView2)
+    Write-Host "Live wallpaper engine: managed WebView2 $($webView2Assembly.Version)" -ForegroundColor Green
+}
+catch {
+    throw "The published Microsoft.Web.WebView2.Core.dll is not a managed assembly. GIF, video and web wallpapers would fail."
+}
+
 # Build the sample plugin so the plugin system is discoverable on day one.
 $sampleProject = Join-Path $root "samples\WillowTools.SampleWidgetPlugin\WillowTools.SampleWidgetPlugin.csproj"
 dotnet build $sampleProject -c $Configuration -p:Platform=x64 -v:q
