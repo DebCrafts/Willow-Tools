@@ -55,7 +55,7 @@
                             </StackPanel>
 
                             <StackPanel Spacing="6">
-                                <TextBlock Text="STYLE" FontSize="10" CharacterSpacing="110" Foreground="{StaticResource WillowMutedBrush}" />
+                                <TextBlock Text="STYLE" FontSize="10" CharacterSpacing="110" Foreground="{ThemeResource WillowMutedBrush}" />
                                 <ComboBox x:Name="ModeCombo"
                                           HorizontalAlignment="Stretch"
                                           MinHeight="36"
@@ -68,12 +68,12 @@
 
                             <StackPanel Spacing="4">
                                 <Grid>
-                                    <TextBlock Text="OPACITY" FontSize="10" CharacterSpacing="110" Foreground="{StaticResource WillowMutedBrush}" />
+                                    <TextBlock Text="OPACITY" FontSize="10" CharacterSpacing="110" Foreground="{ThemeResource WillowMutedBrush}" />
                                     <TextBlock x:Name="OpacityValueText"
                                                HorizontalAlignment="Right"
                                                FontSize="12"
                                                FontWeight="SemiBold"
-                                               Foreground="{StaticResource WillowAccentBrush}"
+                                               Foreground="{ThemeResource WillowAccentBrush}"
                                                Text="100%" />
                                 </Grid>
                                 <Slider x:Name="OpacitySlider"
@@ -89,7 +89,7 @@
                             </StackPanel>
 
                             <StackPanel Spacing="6">
-                                <TextBlock Text="TINT COLOR" FontSize="10" CharacterSpacing="110" Foreground="{StaticResource WillowMutedBrush}" />
+                                <TextBlock Text="TINT COLOR" FontSize="10" CharacterSpacing="110" Foreground="{ThemeResource WillowMutedBrush}" />
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -138,6 +138,18 @@
                                                VerticalAlignment="Center"
                                                Margin="4,0,0,0"
                                                Text="Quick tints" />
+                                    <Button Height="34"
+                                            CornerRadius="9"
+                                            Padding="12,0"
+                                            Style="{StaticResource SoftButtonStyle}"
+                                            FontSize="11.5"
+                                            Click="OnMatchWallpaperClick"
+                                            ToolTipService.ToolTip="Sample the colour of the wallpaper on the primary display">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE790;" FontSize="12" />
+                                            <TextBlock Text="Match wallpaper" FontSize="11.5" />
+                                        </StackPanel>
+                                    </Button>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
@@ -153,7 +165,7 @@
 
                             <Grid>
                                 <StackPanel Spacing="2">
-                                    <TextBlock Text="Auto-hide the taskbar" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                    <TextBlock Text="Auto-hide the taskbar" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" />
                                     <TextBlock Text="Reveal it when the pointer touches the screen edge." Style="{StaticResource CaptionStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="AutoHideToggle"
@@ -168,7 +180,7 @@
 
                             <Grid>
                                 <StackPanel Spacing="2">
-                                    <TextBlock Text="Hide the taskbar completely" FontSize="13" Foreground="{StaticResource WillowTextBrush}" />
+                                    <TextBlock Text="Hide the taskbar completely" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" />
                                     <TextBlock Text="The dashboard and tray icon stay available to restore it." Style="{StaticResource CaptionStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="HideTaskbarToggle"
@@ -195,7 +207,7 @@
                                         Padding="8,3"
                                         CornerRadius="9"
                                         Background="#14FFFFFF">
-                                    <TextBlock Text="ILLUSTRATIVE" FontSize="9" CharacterSpacing="80" Foreground="{StaticResource WillowMutedBrush}" />
+                                    <TextBlock Text="ILLUSTRATIVE" FontSize="9" CharacterSpacing="80" Foreground="{ThemeResource WillowMutedBrush}" />
                                 </Border>
                             </Grid>
 
@@ -254,7 +266,7 @@
                     <Border Style="{StaticResource CardBorderStyle}" Padding="18">
                         <StackPanel Spacing="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE7BA;" FontSize="15" Foreground="{StaticResource WillowGoldBrush}" VerticalAlignment="Center" />
+                                <FontIcon Glyph="&#xE7BA;" FontSize="15" Foreground="{ThemeResource WillowGoldBrush}" VerticalAlignment="Center" />
                                 <TextBlock Text="If the taskbar disappears" Style="{StaticResource SectionTitleStyle}" />
                             </StackPanel>
                             <TextBlock Style="{StaticResource CaptionStyle}"

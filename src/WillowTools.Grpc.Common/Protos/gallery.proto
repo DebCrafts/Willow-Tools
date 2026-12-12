@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message GalleryItem {
+  string id = 1;
+  string kind = 2; // "wallpaper" or "widget"
+  string name = 3;
+  string author = 4;
+  string description = 5;
+  string type = 6; // wallpaper: image/video/gif/web; widget: rainmeter
+  string accent = 7; // card accent colour (#RRGGBB)
+  bool installed = 8;
+  string download_url = 9;
+}
+
+message GalleryCatalog {
+  repeated GalleryItem items = 1;
+  string source = 2; // "built-in", "remote" or "cache"
+}
+
+message InstallGalleryItemRequest {
+  string item_id = 1;
+}
+
+service GalleryService {
+  rpc GetGallery(Empty) returns (GalleryCatalog);
+  rpc InstallItem(InstallGalleryItemRequest) returns (OperationResult);
+}

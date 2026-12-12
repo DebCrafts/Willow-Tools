@@ -41,6 +41,7 @@
     <ProjectReference Include="..\WillowTools.Common.Services\WillowTools.Common.Services.csproj" />
     <ProjectReference Include="..\WillowTools.Grpc.Common\WillowTools.Grpc.Common.csproj" />
     <ProjectReference Include="..\WillowTools.Grpc.Client\WillowTools.Grpc.Client.csproj" />
+    <ProjectReference Include="..\WillowTools.WidgetSDK\WillowTools.WidgetSDK.csproj" />
   </ItemGroup>
 
   <ItemGroup>

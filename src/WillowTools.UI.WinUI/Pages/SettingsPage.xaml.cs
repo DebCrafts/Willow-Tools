@@ -51,6 +51,15 @@ public sealed partial class SettingsPage : Page
             var index = Array.IndexOf(FpsValues, _settings.MaxFps);
             MaxFpsCombo.SelectedIndex = index >= 0 ? index : 1;
 
+            ThemeCombo.SelectedIndex = _settings.Theme?.ToLowerInvariant() switch
+            {
+                "light" => 1,
+                "dark" => 2,
+                _ => 0
+            };
+
+            ((App)Application.Current).ApplyTheme(_settings.Theme);
+
             StatusBar.IsOpen = false;
         }
         catch (Exception ex)
@@ -138,6 +147,24 @@ public sealed partial class SettingsPage : Page
 
         _settings.MaxFps = FpsValues[MaxFpsCombo.SelectedIndex];
         await SaveAsync();
+    }
+
+    private async void OnThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || _settings == null || ThemeCombo.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        _settings.Theme = ThemeCombo.SelectedIndex switch
+        {
+            1 => "light",
+            2 => "dark",
+            _ => "system"
+        };
+
+        await SaveAsync();
+        ((App)Application.Current).ApplyTheme(_settings.Theme);
     }
 
     private async void OnExportClick(object sender, RoutedEventArgs e)

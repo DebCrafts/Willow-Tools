@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>WillowTools.SampleWidgetPlugin</AssemblyName>
+    <RootNamespace>WillowTools.SampleWidgetPlugin</RootNamespace>
+    <Description>Example Willow widget plugin: a live orbit card</Description>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WillowTools.WidgetSDK\WillowTools.WidgetSDK.csproj" />
+  </ItemGroup>
+
+  <!-- Copy the built plugin into the Core plugin folder so `dotnet build`
+       produces a runnable demo without manual steps. -->
+  <Target Name="CopyPluginToWillow" AfterTargets="Build">
+    <PropertyGroup>
+      <WillowPluginFolder>$(MSBuildThisFileDirectory)..\..\src\WillowTools.Core\bin\$(Platform)\$(Configuration)\net9.0-windows\Plugins</WillowPluginFolder>
+    </PropertyGroup>
+    <MakeDir Directories="$(WillowPluginFolder)" Condition="Exists('$(TargetPath)')" />
+    <Copy SourceFiles="$(TargetPath)"
+          DestinationFolder="$(WillowPluginFolder)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(TargetPath)')" />
+  </Target>
+</Project>

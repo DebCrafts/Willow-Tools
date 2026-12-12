@@ -94,15 +94,22 @@ public sealed partial class WidgetsPage : Page
             Id = widget.Id,
             Name = widget.Name,
             Description = description,
-            TypeLabel = widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase)
-                ? "Rainmeter skin"
-                : "Built-in widget",
-            Glyph = widget.Id.ToLowerInvariant() switch
+            TypeLabel = widget.Type.ToLowerInvariant() switch
             {
-                "clock" => "\uE823",
-                "system-monitor" => "\uE950",
-                "weather" => "\uE9CA",
-                _ => "\uE8A9"
+                "rainmeter" => "Rainmeter skin",
+                "plugin" => "Widget plugin",
+                _ => "Built-in widget"
+            },
+            Glyph = widget.Type.ToLowerInvariant() switch
+            {
+                "plugin" => "\uE8C0",
+                _ => widget.Id.ToLowerInvariant() switch
+                {
+                    "clock" => "\uE823",
+                    "system-monitor" => "\uE950",
+                    "weather" => "\uE9CA",
+                    _ => "\uE8A9"
+                }
             },
             IsActive = widget.IsActive
         };

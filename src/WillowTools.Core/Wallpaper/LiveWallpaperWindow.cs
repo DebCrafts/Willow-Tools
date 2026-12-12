@@ -161,6 +161,18 @@ public sealed class LiveWallpaperWindow : IDisposable
             _liveRoot,
             CoreWebView2HostResourceAccessKind.Allow);
 
+        // Audio-reactive web wallpapers may ask for the microphone. Only the
+        // local Willow surfaces are allowed to use it.
+        core.PermissionRequested += (_, args) =>
+        {
+            if (args.PermissionKind == CoreWebView2PermissionKind.Microphone &&
+                args.Uri.Contains("willow.", StringComparison.OrdinalIgnoreCase))
+            {
+                args.State = CoreWebView2PermissionState.Allow;
+                args.SavesInProfile = false;
+            }
+        };
+
         core.ProcessFailed += (_, args) =>
         {
             _logger.LogWarning("The live wallpaper browser process failed: {Reason}", args.ProcessFailedKind);

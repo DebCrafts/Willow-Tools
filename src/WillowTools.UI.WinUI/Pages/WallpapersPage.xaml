@@ -114,7 +114,7 @@
                 <DataTemplate>
                     <Grid Width="272" Height="214" Margin="6">
                         <Border CornerRadius="14"
-                                Background="#E6141F18"
+                                Background="{ThemeResource WillowSurfaceBrush}"
                                 BorderBrush="{Binding CardBorderBrush}"
                                 BorderThickness="1">
                             <Grid>
@@ -167,11 +167,11 @@
                                         <TextBlock Text="{Binding Name}"
                                                    FontSize="13"
                                                    FontWeight="SemiBold"
-                                                   Foreground="{StaticResource WillowTextBrush}"
+                                                   Foreground="{ThemeResource WillowTextBrush}"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding TypeLabel}"
                                                    FontSize="10.5"
-                                                   Foreground="{StaticResource WillowMutedBrush}" />
+                                                   Foreground="{ThemeResource WillowMutedBrush}" />
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="1"
@@ -210,7 +210,7 @@
             <TextBlock Text="Nothing here yet"
                        FontSize="17"
                        FontWeight="SemiBold"
-                       Foreground="{StaticResource WillowTextBrush}"
+                       Foreground="{ThemeResource WillowTextBrush}"
                        HorizontalAlignment="Center" />
             <TextBlock Text="Drop images, videos or .webs files into the library, or add them from your PC."
                        Style="{StaticResource CaptionStyle}"

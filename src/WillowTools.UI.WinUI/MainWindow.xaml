@@ -45,7 +45,7 @@
                        FontFamily="Segoe UI Variable Display"
                        FontSize="13"
                        FontWeight="SemiBold"
-                       Foreground="#E8F2EA"
+                       Foreground="{ThemeResource WillowTitleTextBrush}"
                        Text="Willow Tools" />
 
             <Border x:Name="StatusPill"
@@ -65,7 +65,7 @@
                              VerticalAlignment="Center" />
                     <TextBlock x:Name="StatusText"
                                FontSize="11"
-                               Foreground="#B9CBBE"
+                               Foreground="{ThemeResource WillowTitleMutedBrush}"
                                VerticalAlignment="Center"
                                Text="Starting…" />
                 </StackPanel>
@@ -93,6 +93,11 @@
                             <FontIcon Glyph="&#xE91B;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
+                    <NavigationViewItem Content="Gallery" Tag="gallery">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE8B9;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
                     <NavigationViewItem Content="Widgets" Tag="widgets">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE8A9;" />
@@ -101,6 +106,11 @@
                     <NavigationViewItem Content="Taskbar" Tag="taskbar">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE7C4;" />
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+                    <NavigationViewItem Content="Profiles" Tag="profiles">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE8F1;" />
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
                     <NavigationViewItem Content="Settings" Tag="settings">
@@ -133,18 +143,18 @@
             </NavigationView>
 
             <Grid x:Name="ConnectingOverlay"
-                  Background="{StaticResource WillowBackgroundBrush}">
+                  Background="{ThemeResource WillowBackgroundBrush}">
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Spacing="14">
                     <ProgressRing IsActive="True"
                                   Width="42"
                                   Height="42"
-                                  Foreground="{StaticResource WillowAccentBrush}" />
+                                  Foreground="{ThemeResource WillowAccentBrush}" />
                     <TextBlock Text="Waking up Willow Core"
                                FontFamily="Segoe UI Variable Display"
                                FontSize="18"
-                               Foreground="{StaticResource WillowTextBrush}"
+                               Foreground="{ThemeResource WillowTextBrush}"
                                HorizontalAlignment="Center" />
                     <TextBlock Text="Connecting to the desktop engine over a local named pipe."
                                Style="{StaticResource CaptionStyle}"

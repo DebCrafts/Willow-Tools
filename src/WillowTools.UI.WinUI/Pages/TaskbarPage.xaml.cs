@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using WillowTools.Common;
 using WillowTools.Common.Services;
 using WillowTools.Grpc.Client;
 using CommonTaskbarMode = WillowTools.Common.Services.TaskbarMode;
@@ -156,6 +157,55 @@ public sealed partial class TaskbarPage : Page
 
         ColorBox.Text = hex;
         await ApplyColorAsync(hex);
+    }
+
+    private async void OnMatchWallpaperClick(object sender, RoutedEventArgs e)
+    {
+        var window = ((App)Application.Current).MainWindowInstance;
+        window?.MinimizeForCapture();
+        await Task.Delay(450);
+
+        OperationResult result;
+        try
+        {
+            result = await _client.MatchTaskbarColorAsync();
+        }
+        catch (Exception ex)
+        {
+            window?.RestoreFromCapture();
+            ShowStatus(false, "Could not reach Willow Core", ex.Message);
+            return;
+        }
+
+        window?.RestoreFromCapture();
+
+        if (!result.Success)
+        {
+            ShowStatus(false, "Could not match the wallpaper", result.Message);
+            return;
+        }
+
+        try
+        {
+            var state = await _client.GetTaskbarStateAsync();
+            _loading = true;
+            _mode = (CommonTaskbarMode)(int)state.Mode;
+            _opacity = Math.Clamp(state.Opacity, 0, 100);
+            _color = string.IsNullOrWhiteSpace(state.Color) ? _color : state.Color;
+            ModeCombo.SelectedItem = Ui.ModeOptions.FirstOrDefault(o => o.Value == _mode) ?? Ui.ModeOptions[0];
+            OpacitySlider.Value = _opacity;
+            OpacityValueText.Text = $"{_opacity}%";
+            ColorBox.Text = _color;
+            UpdatePreview();
+            _loading = false;
+
+            ShowStatus(true, "Matched to your wallpaper", result.Message);
+        }
+        catch (Exception ex)
+        {
+            _loading = false;
+            ShowStatus(false, "Matched, but could not refresh the controls", ex.Message);
+        }
     }
 
     private async Task ApplyColorAsync(string hex)

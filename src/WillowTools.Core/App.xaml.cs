@@ -167,6 +167,10 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<Svc.IPlaybackService, PlaybackService>();
         builder.Services.AddSingleton<Svc.IWatchdogService, WatchdogService>();
         builder.Services.AddSingleton<TrayIcon>();
+        builder.Services.AddSingleton<ProfileService>();
+        builder.Services.AddSingleton<Svc.IProfileService>(sp => sp.GetRequiredService<ProfileService>());
+        builder.Services.AddSingleton<GalleryService>();
+        builder.Services.AddSingleton<Svc.IGalleryService>(sp => sp.GetRequiredService<GalleryService>());
 
         builder.Services.AddSingleton<DesktopServiceImpl>();
         builder.Services.AddSingleton<SettingsServiceImpl>();
@@ -174,6 +178,8 @@ public partial class App : System.Windows.Application
         builder.Services.AddSingleton<WidgetServiceImpl>();
         builder.Services.AddSingleton<TaskbarServiceImpl>();
         builder.Services.AddSingleton<CommandsServiceImpl>();
+        builder.Services.AddSingleton<ProfileServiceImpl>();
+        builder.Services.AddSingleton<GalleryServiceImpl>();
 
         return builder.Build();
     }
@@ -189,6 +195,8 @@ public partial class App : System.Windows.Application
         GrpcCommon.WidgetService.BindService(_grpcServer.ServiceBinder, services.GetRequiredService<WidgetServiceImpl>());
         GrpcCommon.TaskbarService.BindService(_grpcServer.ServiceBinder, services.GetRequiredService<TaskbarServiceImpl>());
         GrpcCommon.Commands.BindService(_grpcServer.ServiceBinder, services.GetRequiredService<CommandsServiceImpl>());
+        GrpcCommon.ProfileService.BindService(_grpcServer.ServiceBinder, services.GetRequiredService<ProfileServiceImpl>());
+        GrpcCommon.GalleryService.BindService(_grpcServer.ServiceBinder, services.GetRequiredService<GalleryServiceImpl>());
 
         _grpcServer.Start();
         Log.Information("gRPC server started on named pipe {PipeName}", GrpcPipeName);

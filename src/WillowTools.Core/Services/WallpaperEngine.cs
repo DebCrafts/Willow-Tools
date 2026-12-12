@@ -64,6 +64,18 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         return Task.FromResult<IReadOnlyList<WallpaperInfo>>(wallpapers.AsReadOnly());
     }
 
+    /// <summary>
+    /// Returns the wallpaper currently assigned to each monitor.
+    /// </summary>
+    public Task<IReadOnlyDictionary<int, WallpaperInfo>> GetActiveWallpapersAsync()
+    {
+        lock (_sync)
+        {
+            return Task.FromResult<IReadOnlyDictionary<int, WallpaperInfo>>(
+                new Dictionary<int, WallpaperInfo>(_active));
+        }
+    }
+
     public async Task<OperationResult> SetWallpaperAsync(
         string wallpaperId,
         int monitorIndex,

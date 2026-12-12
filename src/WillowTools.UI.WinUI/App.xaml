@@ -1,28 +1,59 @@
 <Application
     x:Class="WillowTools.UI.WinUI.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    RequestedTheme="Dark">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Willow palette: deep forest glass with a soft moss accent. -->
+            <!--
+                Willow palette. Theme dictionaries let the dashboard switch
+                between the deep forest glass look and a soft daylight variant
+                at runtime; pages consume these keys through ThemeResource.
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="WillowAccentBrush" Color="#8FCBA1" />
+                    <SolidColorBrush x:Key="WillowAccentDimBrush" Color="#238FCBA1" />
+                    <SolidColorBrush x:Key="WillowBackgroundBrush" Color="#0A0F0C" />
+                    <SolidColorBrush x:Key="WillowSurfaceBrush" Color="#E6141F18" />
+                    <SolidColorBrush x:Key="WillowSurfaceAltBrush" Color="#F01A2A20" />
+                    <SolidColorBrush x:Key="WillowBorderBrush" Color="#22FFFFFF" />
+                    <SolidColorBrush x:Key="WillowTextBrush" Color="#F0F6F1" />
+                    <SolidColorBrush x:Key="WillowMutedBrush" Color="#93A99A" />
+                    <SolidColorBrush x:Key="WillowFaintBrush" Color="#5FE8F1EA" />
+                    <SolidColorBrush x:Key="WillowDangerBrush" Color="#E39B9B" />
+                    <SolidColorBrush x:Key="WillowGoldBrush" Color="#E6CD8B" />
+                    <SolidColorBrush x:Key="WillowSoftFillBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="WillowSoftBorderBrush" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="WillowTitleTextBrush" Color="#E8F2EA" />
+                    <SolidColorBrush x:Key="WillowTitleMutedBrush" Color="#B9CBBE" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#EAF4EC" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WillowAccentBrush" Color="#3F8C5F" />
+                    <SolidColorBrush x:Key="WillowAccentDimBrush" Color="#283F8C5F" />
+                    <SolidColorBrush x:Key="WillowBackgroundBrush" Color="#F3F6F2" />
+                    <SolidColorBrush x:Key="WillowSurfaceBrush" Color="#F7FFFFFF" />
+                    <SolidColorBrush x:Key="WillowSurfaceAltBrush" Color="#FAEEF3EE" />
+                    <SolidColorBrush x:Key="WillowBorderBrush" Color="#1F223027" />
+                    <SolidColorBrush x:Key="WillowTextBrush" Color="#17231B" />
+                    <SolidColorBrush x:Key="WillowMutedBrush" Color="#586E60" />
+                    <SolidColorBrush x:Key="WillowFaintBrush" Color="#6617231B" />
+                    <SolidColorBrush x:Key="WillowDangerBrush" Color="#A84646" />
+                    <SolidColorBrush x:Key="WillowGoldBrush" Color="#8A6D25" />
+                    <SolidColorBrush x:Key="WillowSoftFillBrush" Color="#0B000000" />
+                    <SolidColorBrush x:Key="WillowSoftBorderBrush" Color="#16000000" />
+                    <SolidColorBrush x:Key="WillowTitleTextBrush" Color="#1B2A20" />
+                    <SolidColorBrush x:Key="WillowTitleMutedBrush" Color="#53685B" />
+                    <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#17231B" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <Color x:Key="WillowAccentColor">#8FCBA1</Color>
             <Color x:Key="WillowAccentDeepColor">#4E8B63</Color>
-            <SolidColorBrush x:Key="WillowAccentBrush" Color="#8FCBA1" />
-            <SolidColorBrush x:Key="WillowAccentDimBrush" Color="#238FCBA1" />
-            <SolidColorBrush x:Key="WillowBackgroundBrush" Color="#0A0F0C" />
-            <SolidColorBrush x:Key="WillowSurfaceBrush" Color="#E6141F18" />
-            <SolidColorBrush x:Key="WillowSurfaceAltBrush" Color="#F01A2A20" />
-            <SolidColorBrush x:Key="WillowBorderBrush" Color="#22FFFFFF" />
-            <SolidColorBrush x:Key="WillowTextBrush" Color="#F0F6F1" />
-            <SolidColorBrush x:Key="WillowMutedBrush" Color="#93A99A" />
-            <SolidColorBrush x:Key="WillowFaintBrush" Color="#5FE8F1EA" />
-            <SolidColorBrush x:Key="WillowDangerBrush" Color="#E39B9B" />
-            <SolidColorBrush x:Key="WillowGoldBrush" Color="#E6CD8B" />
 
             <!-- Keep WinUI's accent-driven controls inside the Willow palette. -->
             <Color x:Key="SystemAccentColor">#8FCBA1</Color>
@@ -37,7 +68,6 @@
             <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#B38FCBA1" />
             <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#8FCBA1" />
             <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="#8FCBA1" />
-            <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#EAF4EC" />
             <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#8FCBA1" />
             <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#A5DAB4" />
             <SolidColorBrush x:Key="SliderThumbBackground" Color="#8FCBA1" />
@@ -49,12 +79,12 @@
                 <Setter Property="FontFamily" Value="Segoe UI Variable Display" />
                 <Setter Property="FontSize" Value="32" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource WillowTextBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowTextBrush}" />
             </Style>
 
             <Style x:Key="PageSubtitleStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="14" />
-                <Setter Property="Foreground" Value="{StaticResource WillowMutedBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowMutedBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="Margin" Value="0,6,0,0" />
             </Style>
@@ -62,18 +92,18 @@
             <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="17" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource WillowTextBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowTextBrush}" />
             </Style>
 
             <Style x:Key="CaptionStyle" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12" />
-                <Setter Property="Foreground" Value="{StaticResource WillowMutedBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowMutedBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
             <Style x:Key="CardBorderStyle" TargetType="Border">
-                <Setter Property="Background" Value="{StaticResource WillowSurfaceBrush}" />
-                <Setter Property="BorderBrush" Value="{StaticResource WillowBorderBrush}" />
+                <Setter Property="Background" Value="{ThemeResource WillowSurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource WillowBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="Padding" Value="20" />
@@ -95,7 +125,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="10" />
                 <Setter Property="Padding" Value="16,8" />
-                <Setter Property="Foreground" Value="{StaticResource WillowTextBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowTextBrush}" />
             </Style>
 
             <Style x:Key="QuietButtonStyle" TargetType="Button">
@@ -104,7 +134,7 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="10,6" />
-                <Setter Property="Foreground" Value="{StaticResource WillowMutedBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource WillowMutedBrush}" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

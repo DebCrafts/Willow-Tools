@@ -1,0 +1,36 @@
+name: build
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore
+        run: dotnet restore WillowTools.sln
+
+      - name: Build (x64, Release)
+        run: dotnet build WillowTools.sln -c Release -p:Platform=x64 --no-restore
+
+      - name: Publish portable build
+        shell: powershell
+        run: .\tools\publish.ps1 -Version "1.0.0-ci" -Configuration Release -SkipInstaller
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: willow-tools-win-x64
+          path: artifacts/WillowTools-1.0.0-ci-win-x64.zip
+          if-no-files-found: error

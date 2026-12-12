@@ -63,6 +63,74 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Switches the dashboard between the dark forest skin and the daylight
+    /// skin. Pages use theme-aware brushes, so no navigation is required.
+    /// </summary>
+    public void ApplyTheme(ElementTheme theme)
+    {
+        RootGrid.RequestedTheme = theme;
+
+        try
+        {
+            var isLight = theme == ElementTheme.Light ||
+                (theme == ElementTheme.Default && RootGrid.ActualTheme == ElementTheme.Light);
+            var foreground = isLight
+                ? Color.FromArgb(255, 27, 42, 32)
+                : Color.FromArgb(255, 232, 242, 234);
+            var muted = isLight
+                ? Color.FromArgb(255, 83, 104, 91)
+                : Color.FromArgb(255, 185, 203, 190);
+
+            AppWindow.TitleBar.ButtonForegroundColor = foreground;
+            AppWindow.TitleBar.ButtonHoverForegroundColor = foreground;
+            AppWindow.TitleBar.ButtonInactiveForegroundColor = muted;
+            AppWindow.TitleBar.ButtonBackgroundColor = Color.FromArgb(0, 0, 0, 0);
+            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Color.FromArgb(0, 0, 0, 0);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not theme the title bar: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Hides the dashboard while Willow samples the desktop for a taskbar
+    /// tint, so the sampled pixels are wallpaper rather than this window.
+    /// </summary>
+    public void MinimizeForCapture()
+    {
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.Minimize();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not minimize for capture: {ex.Message}");
+        }
+    }
+
+    /// <summary>Brings the dashboard back after a colour sample.</summary>
+    public void RestoreFromCapture()
+    {
+        try
+        {
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.Restore();
+            }
+
+            Activate();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not restore after capture: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Navigates the dashboard and keeps the navigation pane in sync.
     /// </summary>
     public void NavigateToPage(string tag)
@@ -91,8 +159,10 @@ public sealed partial class MainWindow : Window
         return tag?.ToLowerInvariant() switch
         {
             "wallpapers" => "wallpapers",
+            "gallery" => "gallery",
             "widgets" => "widgets",
             "taskbar" => "taskbar",
+            "profiles" => "profiles",
             "settings" => "settings",
             _ => "home"
         };
@@ -103,8 +173,10 @@ public sealed partial class MainWindow : Window
         var pageType = tag switch
         {
             "wallpapers" => typeof(WallpapersPage),
+            "gallery" => typeof(GalleryPage),
             "widgets" => typeof(WidgetsPage),
             "taskbar" => typeof(TaskbarPage),
+            "profiles" => typeof(ProfilesPage),
             "settings" => typeof(SettingsPage),
             _ => typeof(HomePage)
         };

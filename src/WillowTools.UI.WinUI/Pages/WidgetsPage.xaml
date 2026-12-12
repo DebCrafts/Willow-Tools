@@ -77,7 +77,7 @@
                                     Margin="0,0,12,12"
                                     Padding="18"
                                     CornerRadius="14"
-                                    Background="#E6141F18"
+                                    Background="{ThemeResource WillowSurfaceBrush}"
                                     BorderBrush="{Binding CardBorderBrush}"
                                     BorderThickness="1">
                                 <Grid>
@@ -112,11 +112,11 @@
                                             <TextBlock Text="{Binding Name}"
                                                        FontSize="15"
                                                        FontWeight="SemiBold"
-                                                       Foreground="{StaticResource WillowTextBrush}"
+                                                       Foreground="{ThemeResource WillowTextBrush}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding TypeLabel}"
                                                        FontSize="10.5"
-                                                       Foreground="{StaticResource WillowMutedBrush}" />
+                                                       Foreground="{ThemeResource WillowMutedBrush}" />
                                         </StackPanel>
 
                                         <Border Grid.Column="2"
@@ -179,7 +179,7 @@
                                 BorderBrush="#22FFFFFF"
                                 BorderThickness="1"
                                 VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="{StaticResource WillowMutedBrush}" />
+                            <FontIcon Glyph="&#xE8A9;" FontSize="18" Foreground="{ThemeResource WillowMutedBrush}" />
                         </Border>
 
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
@@ -204,7 +204,7 @@
                         CornerRadius="12"
                         Padding="16,12">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <FontIcon Glyph="&#xE946;" FontSize="15" Foreground="{StaticResource WillowGoldBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                        <FontIcon Glyph="&#xE946;" FontSize="15" Foreground="{ThemeResource WillowGoldBrush}" VerticalAlignment="Top" Margin="0,2,0,0" />
                         <TextBlock Style="{StaticResource CaptionStyle}"
                                    Text="Widgets live on your desktop, not inside this window. Drag them with the left mouse button and right-click for click-through, always-on-top and close. Willow Core restores them on the next start." />
                     </StackPanel>

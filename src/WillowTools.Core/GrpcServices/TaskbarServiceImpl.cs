@@ -67,6 +67,12 @@ public class TaskbarServiceImpl : GrpcCommon.TaskbarService.TaskbarServiceBase
         return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
     }
 
+    public override Task<GrpcCommon.OperationResult> MatchDesktopColor(GrpcCommon.MatchDesktopColorRequest request, ServerCallContext context)
+    {
+        var result = _taskbarManager.MatchDesktopColorAsync(request.MonitorIndex).Result;
+        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+    }
+
     public override async Task SubscribeTaskbarChanges(GrpcCommon.Empty request, IServerStreamWriter<GrpcCommon.TaskbarChangeEvent> responseStream, ServerCallContext context)
     {
         var tcs = new TaskCompletionSource<bool>();

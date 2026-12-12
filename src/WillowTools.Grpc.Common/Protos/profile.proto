@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package WillowTools.Grpc.Common;
+
+option csharp_namespace = "WillowTools.Grpc.Common";
+
+import "common.proto";
+
+message ProfileSummary {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string created_at = 4;
+  string updated_at = 5;
+  bool is_active = 6;
+  int32 wallpaper_count = 7;
+  int32 widget_count = 8;
+  string taskbar_mode = 9;
+}
+
+message ProfileList {
+  repeated ProfileSummary profiles = 1;
+}
+
+message SaveProfileRequest {
+  string name = 1;
+  string description = 2;
+}
+
+message ApplyProfileRequest {
+  string profile_id = 1;
+}
+
+message DeleteProfileRequest {
+  string profile_id = 1;
+}
+
+message ScheduleEntry {
+  string id = 1;
+  string profile_id = 2;
+  string time = 3; // 24h "HH:mm"
+  string days = 4; // "daily" or comma-separated 0-6 (Sunday = 0)
+  bool enabled = 5;
+}
+
+message ScheduleModel {
+  repeated ScheduleEntry entries = 1;
+}
+
+service ProfileService {
+  rpc GetProfiles(Empty) returns (ProfileList);
+  rpc SaveProfile(SaveProfileRequest) returns (OperationResult);
+  rpc ApplyProfile(ApplyProfileRequest) returns (OperationResult);
+  rpc DeleteProfile(DeleteProfileRequest) returns (OperationResult);
+  rpc GetSchedule(Empty) returns (ScheduleModel);
+  rpc UpdateSchedule(ScheduleModel) returns (OperationResult);
+}

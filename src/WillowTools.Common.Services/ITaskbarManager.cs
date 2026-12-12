@@ -11,6 +11,7 @@ public interface ITaskbarManager
     Task<OperationResult> SetColorAsync(string color, int monitorIndex = -1);
     Task<OperationResult> SetAutoHideAsync(bool enabled, int monitorIndex = -1);
     Task<OperationResult> SetVisibleAsync(bool visible);
+    Task<OperationResult> MatchDesktopColorAsync(int monitorIndex = -1);
     
     event EventHandler<TaskbarChangeEventArgs>? TaskbarChanged;
 }

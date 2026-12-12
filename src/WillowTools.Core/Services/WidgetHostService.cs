@@ -1,4 +1,6 @@
 using System.IO;
+using System.Reflection;
+using System.Runtime.Loader;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,6 +10,7 @@ using WillowTools.Common.Services;
 using WillowTools.Core.Native;
 using WillowTools.Core.Widgets;
 using WillowTools.Core.Widgets.Rainmeter;
+using WillowTools.WidgetSDK;
 
 namespace WillowTools.Core.Services;
 
@@ -15,12 +18,14 @@ public class WidgetHostService : IWidgetHostService
 {
     private readonly Dictionary<string, WidgetInfo> _widgets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WidgetWindow> _windows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IWidgetPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _closing = new(StringComparer.OrdinalIgnoreCase);
     private readonly ISettingsService _settingsService;
     private readonly ILogger<WidgetHostService> _logger;
     private readonly string _layoutPath;
     private readonly string _skinsPath;
     private readonly string _rainmeterRoot;
+    private readonly string _pluginRoot;
     private bool _initialized;
 
     public event EventHandler<WidgetUpdateEventArgs>? WidgetUpdated;
@@ -38,9 +43,12 @@ public class WidgetHostService : IWidgetHostService
         _layoutPath = Path.Combine(appData, "widgets.json");
         _skinsPath = Path.Combine(appData, "rainmeter-skins.json");
         _rainmeterRoot = Path.Combine(appData, "Rainmeter");
+        _pluginRoot = Path.Combine(appData, "Plugins");
         Directory.CreateDirectory(_rainmeterRoot);
+        Directory.CreateDirectory(_pluginRoot);
 
         RegisterBuiltInWidgets();
+        LoadPluginWidgets();
         LoadImportedSkins();
     }
 
@@ -353,6 +361,28 @@ public class WidgetHostService : IWidgetHostService
 
     private FrameworkElement? CreateContent(WidgetInfo widget)
     {
+        if (_plugins.TryGetValue(widget.Id, out var plugin))
+        {
+            try
+            {
+                return plugin.CreateView(new WidgetPluginContext
+                {
+                    WidgetId = widget.Id,
+                    Config = widget.Config
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Widget plugin {Plugin} failed to create its view", plugin.Id);
+                return new TextBlock
+                {
+                    Text = $"{plugin.Name} could not start.",
+                    Foreground = System.Windows.Media.Brushes.White,
+                    TextWrapping = TextWrapping.Wrap
+                };
+            }
+        }
+
         switch (widget.Id.ToLowerInvariant())
         {
             case "clock":
@@ -459,6 +489,96 @@ public class WidgetHostService : IWidgetHostService
         var scale = dpi / 96.0;
         var work = screen.WorkingArea;
         return (work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale);
+    }
+
+    /// <summary>
+    /// Discovers widget plugins in <c>%LOCALAPPDATA%\WillowTools\Plugins</c>
+    /// and in the application's own Plugins folder. Each DLL is loaded into
+    /// the default load context and every concrete <see cref="IWidgetPlugin"/>
+    /// becomes a widget in the normal library.
+    /// </summary>
+    private void LoadPluginWidgets()
+    {
+        var roots = new[]
+        {
+            _pluginRoot,
+            Path.Combine(AppContext.BaseDirectory, "Plugins")
+        };
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(root))
+            {
+                continue;
+            }
+
+            foreach (var dll in Directory.EnumerateFiles(root, "*.dll", SearchOption.TopDirectoryOnly))
+            {
+                var fileName = Path.GetFileName(dll);
+                if (!seen.Add(fileName))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(dll));
+                    foreach (var type in assembly.GetTypes())
+                    {
+                        if (!typeof(IWidgetPlugin).IsAssignableFrom(type) ||
+                            type.IsAbstract ||
+                            type.IsInterface ||
+                            type.GetConstructor(Type.EmptyTypes) == null)
+                        {
+                            continue;
+                        }
+
+                        if (Activator.CreateInstance(type) is not IWidgetPlugin plugin)
+                        {
+                            continue;
+                        }
+
+                        var slug = Slugify(string.IsNullOrWhiteSpace(plugin.Id) ? plugin.Name : plugin.Id);
+                        if (slug.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        var widgetId = "plugin-" + slug;
+                        if (_widgets.ContainsKey(widgetId))
+                        {
+                            widgetId += "-" + Convert.ToHexString(Guid.NewGuid().ToByteArray())[..4].ToLowerInvariant();
+                        }
+
+                        _plugins[widgetId] = plugin;
+                        _widgets[widgetId] = new WidgetInfo
+                        {
+                            Id = widgetId,
+                            Name = plugin.Name,
+                            Type = "plugin",
+                            Path = dll,
+                            Width = plugin.DefaultWidth > 0 ? plugin.DefaultWidth : 320,
+                            Height = plugin.DefaultHeight > 0 ? plugin.DefaultHeight : 200,
+                            Config = new Dictionary<string, string>
+                            {
+                                ["description"] = string.IsNullOrWhiteSpace(plugin.Author)
+                                    ? plugin.Description
+                                    : $"{plugin.Description} · by {plugin.Author}",
+                                ["plugin"] = dll,
+                                ["pluginId"] = plugin.Id
+                            }
+                        };
+
+                        _logger.LogInformation("Loaded widget plugin {Name} ({Id}) from {Path}", plugin.Name, plugin.Id, dll);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not load widget plugin assembly {Path}", dll);
+                }
+            }
+        }
     }
 
     private void RegisterBuiltInWidgets()

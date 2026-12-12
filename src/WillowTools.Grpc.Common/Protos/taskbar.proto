@@ -48,6 +48,10 @@ message SetVisibleRequest {
   bool visible = 1;
 }
 
+message MatchDesktopColorRequest {
+  int32 monitor_index = 1; // -1 for the primary monitor
+}
+
 message TaskbarChangeEvent {
   TaskbarChangeType type = 1;
   MonitorTaskbarState monitor = 2;
@@ -69,5 +73,6 @@ service TaskbarService {
   rpc SetColor(SetColorRequest) returns (OperationResult);
   rpc SetAutoHide(SetAutoHideRequest) returns (OperationResult);
   rpc SetVisible(SetVisibleRequest) returns (OperationResult);
+  rpc MatchDesktopColor(MatchDesktopColorRequest) returns (OperationResult);
   rpc SubscribeTaskbarChanges(Empty) returns (stream TaskbarChangeEvent);
 }

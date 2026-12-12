@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using WillowTools.Common;
 using WillowTools.Grpc.Client;
@@ -41,7 +42,51 @@ public partial class App : Application
         MainWindowInstance.Activate();
 
         var page = ParsePageArgument();
-        _ = MainWindowInstance.ConnectAsync(page);
+        _ = ConnectAsync(page);
+    }
+
+    /// <summary>
+    /// Applies the saved dashboard theme to the live window. Wallpapers and
+    /// widgets are unaffected; this only skins the dashboard itself.
+    /// </summary>
+    public void ApplyTheme(string? theme)
+    {
+        var elementTheme = theme?.Trim().ToLowerInvariant() switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+
+        MainWindowInstance?.ApplyTheme(elementTheme);
+    }
+
+    /// <summary>
+    /// Reads the theme preference from Willow Core and applies it. Safe to
+    /// call after a profile switch, since profiles store their own theme.
+    /// </summary>
+    public async Task ApplyThemeFromSettingsAsync()
+    {
+        try
+        {
+            var settings = await Client.GetSettingsAsync();
+            ApplyTheme(settings.Theme);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Could not apply the dashboard theme: {ex.Message}");
+        }
+    }
+
+    private async Task ConnectAsync(string? page)
+    {
+        if (MainWindowInstance == null)
+        {
+            return;
+        }
+
+        await MainWindowInstance.ConnectAsync(page);
+        await ApplyThemeFromSettingsAsync();
     }
 
     private static string? ParsePageArgument()

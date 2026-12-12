@@ -30,6 +30,8 @@ public sealed class WillowClient : IDisposable
         Widgets = new GrpcCommon.WidgetService.WidgetServiceClient(_channel);
         Taskbar = new GrpcCommon.TaskbarService.TaskbarServiceClient(_channel);
         Commands = new GrpcCommon.Commands.CommandsClient(_channel);
+        Profiles = new GrpcCommon.ProfileService.ProfileServiceClient(_channel);
+        Gallery = new GrpcCommon.GalleryService.GalleryServiceClient(_channel);
     }
 
     public GrpcCommon.DesktopService.DesktopServiceClient Desktop { get; }
@@ -43,6 +45,10 @@ public sealed class WillowClient : IDisposable
     public GrpcCommon.TaskbarService.TaskbarServiceClient Taskbar { get; }
 
     public GrpcCommon.Commands.CommandsClient Commands { get; }
+
+    public GrpcCommon.ProfileService.ProfileServiceClient Profiles { get; }
+
+    public GrpcCommon.GalleryService.GalleryServiceClient Gallery { get; }
 
     /// <summary>
     /// Pings the Core process. Returns false when it is not running.
@@ -201,6 +207,13 @@ public sealed class WillowClient : IDisposable
         return new OperationResult { Success = result.Success, Message = result.Message };
     }
 
+    public async Task<OperationResult> MatchTaskbarColorAsync(int monitorIndex = -1)
+    {
+        var result = await Taskbar.MatchDesktopColorAsync(
+            new GrpcCommon.MatchDesktopColorRequest { MonitorIndex = monitorIndex });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
     public async Task<GrpcCommon.SettingsModel> GetSettingsAsync()
     {
         return await Settings.GetSettingsAsync(new GrpcCommon.Empty());
@@ -227,6 +240,60 @@ public sealed class WillowClient : IDisposable
     public async Task<OperationResult> ImportSettingsAsync(string json)
     {
         var result = await Settings.ImportSettingsAsync(new GrpcCommon.ImportSettingsRequest { Json = json });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<IReadOnlyList<GrpcCommon.ProfileSummary>> GetProfilesAsync()
+    {
+        var result = await Profiles.GetProfilesAsync(new GrpcCommon.Empty());
+        return result.Profiles.ToList();
+    }
+
+    public async Task<OperationResult> SaveProfileAsync(string name, string description = "")
+    {
+        var result = await Profiles.SaveProfileAsync(new GrpcCommon.SaveProfileRequest
+        {
+            Name = name,
+            Description = description
+        });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<OperationResult> ApplyProfileAsync(string profileId)
+    {
+        var result = await Profiles.ApplyProfileAsync(new GrpcCommon.ApplyProfileRequest { ProfileId = profileId });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<OperationResult> DeleteProfileAsync(string profileId)
+    {
+        var result = await Profiles.DeleteProfileAsync(new GrpcCommon.DeleteProfileRequest { ProfileId = profileId });
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<IReadOnlyList<GrpcCommon.ScheduleEntry>> GetScheduleAsync()
+    {
+        var result = await Profiles.GetScheduleAsync(new GrpcCommon.Empty());
+        return result.Entries.ToList();
+    }
+
+    public async Task<OperationResult> UpdateScheduleAsync(IEnumerable<GrpcCommon.ScheduleEntry> entries)
+    {
+        var model = new GrpcCommon.ScheduleModel();
+        model.Entries.AddRange(entries);
+        var result = await Profiles.UpdateScheduleAsync(model);
+        return new OperationResult { Success = result.Success, Message = result.Message };
+    }
+
+    public async Task<IReadOnlyList<GrpcCommon.GalleryItem>> GetGalleryAsync()
+    {
+        var result = await Gallery.GetGalleryAsync(new GrpcCommon.Empty());
+        return result.Items.ToList();
+    }
+
+    public async Task<OperationResult> InstallGalleryItemAsync(string itemId)
+    {
+        var result = await Gallery.InstallItemAsync(new GrpcCommon.InstallGalleryItemRequest { ItemId = itemId });
         return new OperationResult { Success = result.Success, Message = result.Message };
     }
 

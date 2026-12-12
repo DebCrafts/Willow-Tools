@@ -1,5 +1,6 @@
 using WillowTools.Common.Services;
 using WillowTools.Grpc.Client;
+using GrpcCommon = WillowTools.Grpc.Common;
 
 var command = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
 
@@ -57,6 +58,14 @@ try
             Console.WriteLine(result.Message);
             break;
         }
+        case "theme" when args.Length >= 2:
+        {
+            var settings = await client.GetSettingsAsync();
+            settings.Theme = args[1].ToLowerInvariant();
+            var result = await client.UpdateSettingsAsync(settings);
+            Console.WriteLine(result.Message);
+            break;
+        }
         case "taskbar" when args.Length >= 2 && args[1].Equals("reset", StringComparison.OrdinalIgnoreCase):
         {
             await client.SetTaskbarVisibleAsync(true);
@@ -66,6 +75,9 @@ try
             Console.WriteLine("Taskbar restored.");
             break;
         }
+        case "taskbar" when args.Length >= 2 && args[1].Equals("match", StringComparison.OrdinalIgnoreCase):
+            Console.WriteLine((await client.MatchTaskbarColorAsync()).Message);
+            break;
         case "taskbar" when args.Length >= 3:
         {
             switch (args[1].ToLowerInvariant())
@@ -85,6 +97,9 @@ try
                 case "visible":
                     Console.WriteLine((await client.SetTaskbarVisibleAsync(bool.Parse(args[2]))).Message);
                     break;
+                case "match":
+                    Console.WriteLine((await client.MatchTaskbarColorAsync()).Message);
+                    break;
                 default:
                     Console.WriteLine("Unknown taskbar command.");
                     break;
@@ -92,6 +107,48 @@ try
 
             break;
         }
+        case "profiles" when args.Length >= 2 && args[1].Equals("list", StringComparison.OrdinalIgnoreCase):
+            await PrintProfilesAsync(client);
+            break;
+        case "profiles" when args.Length >= 3 && args[1].Equals("save", StringComparison.OrdinalIgnoreCase):
+        {
+            var description = args.Length >= 4 ? args[3] : string.Empty;
+            Console.WriteLine((await client.SaveProfileAsync(args[2], description)).Message);
+            break;
+        }
+        case "profiles" when args.Length >= 3 && args[1].Equals("apply", StringComparison.OrdinalIgnoreCase):
+            Console.WriteLine((await client.ApplyProfileAsync(args[2])).Message);
+            break;
+        case "profiles" when args.Length >= 3 && args[1].Equals("delete", StringComparison.OrdinalIgnoreCase):
+            Console.WriteLine((await client.DeleteProfileAsync(args[2])).Message);
+            break;
+        case "schedule" when args.Length >= 2 && args[1].Equals("list", StringComparison.OrdinalIgnoreCase):
+            await PrintScheduleAsync(client);
+            break;
+        case "schedule" when args.Length >= 4 && args[1].Equals("add", StringComparison.OrdinalIgnoreCase):
+        {
+            var days = args.Length >= 5 ? args[4] : "daily";
+            var entries = (await client.GetScheduleAsync()).ToList();
+            entries.Add(new GrpcCommon.ScheduleEntry
+            {
+                Id = string.Empty,
+                ProfileId = args[2],
+                Time = args[3],
+                Days = days,
+                Enabled = true
+            });
+            Console.WriteLine((await client.UpdateScheduleAsync(entries)).Message);
+            break;
+        }
+        case "schedule" when args.Length >= 2 && args[1].Equals("clear", StringComparison.OrdinalIgnoreCase):
+            Console.WriteLine((await client.UpdateScheduleAsync(Array.Empty<GrpcCommon.ScheduleEntry>())).Message);
+            break;
+        case "gallery" when args.Length >= 2 && args[1].Equals("list", StringComparison.OrdinalIgnoreCase):
+            await PrintGalleryAsync(client);
+            break;
+        case "gallery" when args.Length >= 3 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase):
+            Console.WriteLine((await client.InstallGalleryItemAsync(args[2])).Message);
+            break;
         default:
             PrintHelp();
             return 2;
@@ -155,6 +212,30 @@ static async Task PrintWidgetsAsync(WillowClient client)
     }
 }
 
+static async Task PrintProfilesAsync(WillowClient client)
+{
+    foreach (var profile in await client.GetProfilesAsync())
+    {
+        Console.WriteLine($"{profile.Id}\t{(profile.IsActive ? "*" : " ")}\t{profile.Name}\t{profile.WallpaperCount} wallpapers\t{profile.WidgetCount} widgets\t{profile.TaskbarMode}\t{profile.Description}");
+    }
+}
+
+static async Task PrintScheduleAsync(WillowClient client)
+{
+    foreach (var entry in await client.GetScheduleAsync())
+    {
+        Console.WriteLine($"{entry.Id}\t{entry.Time}\t{entry.Days}\t{(entry.Enabled ? "on" : "off")}\t{entry.ProfileId}");
+    }
+}
+
+static async Task PrintGalleryAsync(WillowClient client)
+{
+    foreach (var item in await client.GetGalleryAsync())
+    {
+        Console.WriteLine($"{item.Id}\t{item.Kind}\t{(item.Installed ? "installed" : "available")}\t{item.Name}\t{item.Author}\t{item.Description}");
+    }
+}
+
 static void PrintHelp()
 {
     Console.WriteLine("""
@@ -169,11 +250,22 @@ static void PrintHelp()
         widgets add <id> [monitor]
         widgets remove <id>
         widgets import <skin-folder-or-ini>
+        theme <system|light|dark>
         taskbar mode <None|Clear|Blur|Acrylic|Fluent|Color|Wallpaper>
         taskbar opacity <0-100>
         taskbar color <#RRGGBB>
         taskbar autohide <true|false>
         taskbar visible <true|false>
+        taskbar match
         taskbar reset
+        profiles list
+        profiles save <name> [description]
+        profiles apply <id>
+        profiles delete <id>
+        schedule list
+        schedule add <profile-id> <HH:mm> [daily|0,1,2]
+        schedule clear
+        gallery list
+        gallery install <id>
         """);
 }

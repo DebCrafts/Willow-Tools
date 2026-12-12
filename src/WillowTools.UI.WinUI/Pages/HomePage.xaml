@@ -112,24 +112,24 @@
 
                     <Border Style="{StaticResource CardBorderStyle}" Padding="20,16">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="WALLPAPERS" FontSize="10" CharacterSpacing="120" Foreground="{StaticResource WillowMutedBrush}" />
-                            <TextBlock x:Name="ActiveWallpaperCount" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource WillowTextBrush}" />
+                            <TextBlock Text="WALLPAPERS" FontSize="10" CharacterSpacing="120" Foreground="{ThemeResource WillowMutedBrush}" />
+                            <TextBlock x:Name="ActiveWallpaperCount" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource WillowTextBrush}" />
                             <TextBlock x:Name="ActiveWallpaperCaption" Text="Checking your desktop…" Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20,16">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="WIDGETS" FontSize="10" CharacterSpacing="120" Foreground="{StaticResource WillowMutedBrush}" />
-                            <TextBlock x:Name="ActiveWidgetCount" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource WillowTextBrush}" />
+                            <TextBlock Text="WIDGETS" FontSize="10" CharacterSpacing="120" Foreground="{ThemeResource WillowMutedBrush}" />
+                            <TextBlock x:Name="ActiveWidgetCount" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource WillowTextBrush}" />
                             <TextBlock x:Name="ActiveWidgetCaption" Text="Loading widget host…" Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
                     </Border>
 
                     <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="20,16">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="TASKBAR" FontSize="10" CharacterSpacing="120" Foreground="{StaticResource WillowMutedBrush}" />
-                            <TextBlock x:Name="TaskbarValue" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource WillowTextBrush}" />
+                            <TextBlock Text="TASKBAR" FontSize="10" CharacterSpacing="120" Foreground="{ThemeResource WillowMutedBrush}" />
+                            <TextBlock x:Name="TaskbarValue" Text="—" FontFamily="Segoe UI Variable Display" FontSize="28" FontWeight="SemiBold" Foreground="{ThemeResource WillowTextBrush}" />
                             <TextBlock x:Name="TaskbarCaption" Text="Reading taskbar state…" Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
                     </Border>
@@ -156,21 +156,21 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
-                                <FontIcon Glyph="&#xE91B;" FontSize="16" Foreground="{StaticResource WillowAccentBrush}" />
-                                <TextBlock x:Name="WallpaperSummary" Grid.Column="1" FontSize="13" Foreground="{StaticResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading wallpapers…" />
+                                <FontIcon Glyph="&#xE91B;" FontSize="16" Foreground="{ThemeResource WillowAccentBrush}" />
+                                <TextBlock x:Name="WallpaperSummary" Grid.Column="1" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading wallpapers…" />
 
-                                <FontIcon Grid.Row="1" Glyph="&#xE8A9;" FontSize="16" Foreground="{StaticResource WillowAccentBrush}" />
-                                <TextBlock x:Name="WidgetSummary" Grid.Row="1" Grid.Column="1" FontSize="13" Foreground="{StaticResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading widgets…" />
+                                <FontIcon Grid.Row="1" Glyph="&#xE8A9;" FontSize="16" Foreground="{ThemeResource WillowAccentBrush}" />
+                                <TextBlock x:Name="WidgetSummary" Grid.Row="1" Grid.Column="1" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading widgets…" />
 
-                                <FontIcon Grid.Row="2" Glyph="&#xE7C4;" FontSize="16" Foreground="{StaticResource WillowAccentBrush}" />
-                                <TextBlock x:Name="TaskbarSummary" Grid.Row="2" Grid.Column="1" FontSize="13" Foreground="{StaticResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading taskbar…" />
+                                <FontIcon Grid.Row="2" Glyph="&#xE7C4;" FontSize="16" Foreground="{ThemeResource WillowAccentBrush}" />
+                                <TextBlock x:Name="TaskbarSummary" Grid.Row="2" Grid.Column="1" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" TextWrapping="Wrap" Text="Reading taskbar…" />
 
-                                <FontIcon Grid.Row="3" Glyph="&#xE9D9;" FontSize="16" Foreground="{StaticResource WillowAccentBrush}" />
-                                <TextBlock x:Name="CoreSummary" Grid.Row="3" Grid.Column="1" FontSize="13" Foreground="{StaticResource WillowTextBrush}" TextWrapping="Wrap" Text="Connecting to Willow Core…" />
+                                <FontIcon Grid.Row="3" Glyph="&#xE9D9;" FontSize="16" Foreground="{ThemeResource WillowAccentBrush}" />
+                                <TextBlock x:Name="CoreSummary" Grid.Row="3" Grid.Column="1" FontSize="13" Foreground="{ThemeResource WillowTextBrush}" TextWrapping="Wrap" Text="Connecting to Willow Core…" />
                             </Grid>
 
                             <Border Height="1" Background="#14FFFFFF" Margin="0,4" />
-                            <TextBlock Text="Displays" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource WillowMutedBrush}" />
+                            <TextBlock Text="Displays" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource WillowMutedBrush}" />
                             <StackPanel x:Name="MonitorList" Spacing="8" />
                         </StackPanel>
                     </Border>
@@ -184,7 +184,7 @@
                                     Style="{StaticResource SoftButtonStyle}"
                                     Click="OnBrowseWallpapersClick">
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE91B;" FontSize="15" Foreground="{StaticResource WillowAccentBrush}" />
+                                    <FontIcon Glyph="&#xE91B;" FontSize="15" Foreground="{ThemeResource WillowAccentBrush}" />
                                     <TextBlock Text="Open wallpaper gallery" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -194,7 +194,7 @@
                                     Style="{StaticResource SoftButtonStyle}"
                                     Click="OnAddWidgetClick">
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{StaticResource WillowAccentBrush}" />
+                                    <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{ThemeResource WillowAccentBrush}" />
                                     <TextBlock Text="Add a desktop widget" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -204,7 +204,7 @@
                                     Style="{StaticResource SoftButtonStyle}"
                                     Click="OnTaskbarClick">
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE7C4;" FontSize="15" Foreground="{StaticResource WillowAccentBrush}" />
+                                    <FontIcon Glyph="&#xE7C4;" FontSize="15" Foreground="{ThemeResource WillowAccentBrush}" />
                                     <TextBlock Text="Style the taskbar" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -214,7 +214,7 @@
                                     Style="{StaticResource SoftButtonStyle}"
                                     Click="OnOpenLogsClick">
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <FontIcon Glyph="&#xE9D9;" FontSize="15" Foreground="{StaticResource WillowAccentBrush}" />
+                                    <FontIcon Glyph="&#xE9D9;" FontSize="15" Foreground="{ThemeResource WillowAccentBrush}" />
                                     <TextBlock Text="Open diagnostic logs" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>

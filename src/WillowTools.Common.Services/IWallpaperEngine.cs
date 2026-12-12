@@ -6,6 +6,7 @@ namespace WillowTools.Common.Services;
 public interface IWallpaperEngine
 {
     Task<IReadOnlyList<WallpaperInfo>> GetWallpapersAsync();
+    Task<IReadOnlyDictionary<int, WallpaperInfo>> GetActiveWallpapersAsync();
     Task<OperationResult> SetWallpaperAsync(string wallpaperId, int monitorIndex, IReadOnlyDictionary<string, string>? properties = null);
     Task<OperationResult> CloseWallpaperAsync(int monitorIndex);
     Task<OperationResult> PreviewWallpaperAsync(string wallpaperId, int width, int height);
