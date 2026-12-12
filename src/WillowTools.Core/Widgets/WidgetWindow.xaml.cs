@@ -173,7 +173,6 @@ public partial class WidgetWindow : Window
     public void SetLocked(bool locked, bool notify = true)
     {
         _locked = locked;
-        LockBadge.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
 
         if (notify)
         {

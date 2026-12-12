@@ -173,10 +173,12 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     /// <summary>
     /// A window counts as fullscreen when it is the foreground window, belongs
-    /// to another process, and covers the bounds of its monitor edge to edge.
-    /// Maximised windows stop above the taskbar and do not trigger the policy.
+    /// to another process, and covers the monitor bounds.
+    /// True fullscreen apps (games, video players, presentations) typically use
+    /// WS_POPUP style (no title bar, no borders) and cover the entire screen.
+    /// Maximised windows with chrome/borders are explicitly excluded.
     /// </summary>
-    private static bool IsFullscreenAppForeground()
+    private bool IsFullscreenAppForeground()
     {
         var window = NativeMethods.GetForegroundWindow();
         if (window == IntPtr.Zero ||
@@ -195,21 +197,71 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
         var className = new StringBuilder(96);
         NativeMethods.GetClassName(window, className, className.Capacity);
-        if (className.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow")
+        var classNameStr = className.ToString();
+        if (classNameStr is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow")
         {
             return false;
         }
+
+        // Exclude windows with standard chrome (WS_CAPTION, WS_THICKFRAME, etc.)
+        // True fullscreen apps typically have no title bar, no sizing border,
+        // no minimize/maximize boxes. WS_SYSMENU alone is allowed (some fullscreen
+        // apps retain a system menu). WS_POPUP is preferred but not required
+        // (WPF WindowStyle=None windows may not set it).
+        var style = NativeMethods.GetWindowLong(window, NativeMethods.GWL_STYLE);
+        const int WS_CAPTION = 0x00C00000;      // WS_BORDER | WS_DLGFRAME
+        const int WS_THICKFRAME = 0x00040000;   // sizing border
+        const int WS_MINIMIZEBOX = 0x00020000;
+        const int WS_MAXIMIZEBOX = 0x00010000;
+        const int WS_POPUP = unchecked((int)0x80000000);
+
+        // Chrome that disqualifies a window from being "true fullscreen"
+        var hasDisqualifyingChrome = (style & (WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) != 0;
+        var isPopup = (style & WS_POPUP) != 0;
 
         if (!NativeMethods.GetWindowRect(window, out var rect))
         {
             return false;
         }
 
+        // Use full screen bounds (not working area) because true fullscreen
+        // apps typically cover the entire screen including the taskbar area.
         var bounds = Screen.FromHandle(window).Bounds;
-        const int tolerance = 2;
-        return rect.Left <= bounds.Left + tolerance &&
-               rect.Top <= bounds.Top + tolerance &&
-               rect.Right >= bounds.Right - tolerance &&
-               rect.Bottom >= bounds.Bottom - tolerance;
+
+        var windowWidth = rect.Right - rect.Left;
+        var windowHeight = rect.Bottom - rect.Top;
+        var screenWidth = bounds.Right - bounds.Left;
+        var screenHeight = bounds.Bottom - bounds.Top;
+
+        // Require 98% coverage of the full screen
+        const double coverageThreshold = 0.98;
+        var horizontalCoverage = (double)windowWidth / screenWidth;
+        var verticalCoverage = (double)windowHeight / screenHeight;
+
+        // Must be aligned to the screen origin
+        var horizontalAlignment = Math.Abs(rect.Left - bounds.Left) <= 4 &&
+                                  Math.Abs(rect.Right - bounds.Right) <= 4;
+        var verticalAlignment = Math.Abs(rect.Top - bounds.Top) <= 4 &&
+                                Math.Abs(rect.Bottom - bounds.Bottom) <= 4;
+
+        // A window is fullscreen if:
+        // 1. It has no disqualifying chrome (caption, thickframe, min/max boxes)
+        // 2. It covers 98%+ of the screen
+        // 3. It's aligned to the screen edges
+        // 4. It's either a popup window OR covers 100% exactly (for WPF fullscreen)
+        var isFullscreen = !hasDisqualifyingChrome &&
+                           horizontalCoverage >= coverageThreshold &&
+                           verticalCoverage >= coverageThreshold &&
+                           horizontalAlignment &&
+                           verticalAlignment &&
+                           (isPopup || (horizontalCoverage >= 1.0 && verticalCoverage >= 1.0));
+
+        _logger.LogDebug("IsFullscreenAppForeground: window=0x{Window:X}, class={Class}, style=0x{Style:X8}, isPopup={IsPopup}, hasDisqualifyingChrome={HasChrome}, rect=({Left},{Top})-({Right},{Bottom}), bounds=({BoundsLeft},{BoundsTop})-({BoundsRight},{BoundsBottom}), hCov={HCov:P1}, vCov={VCov:P1}, hAlign={HAlign}, vAlign={VAlign}, result={Result}",
+            window, classNameStr, style, isPopup, hasDisqualifyingChrome,
+            rect.Left, rect.Top, rect.Right, rect.Bottom,
+            bounds.Left, bounds.Top, bounds.Right, bounds.Bottom,
+            horizontalCoverage, verticalCoverage, horizontalAlignment, verticalAlignment, isFullscreen);
+
+        return isFullscreen;
     }
 }
