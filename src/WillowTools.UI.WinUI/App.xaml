@@ -20,6 +20,7 @@
                     <SolidColorBrush x:Key="WillowBackgroundBrush" Color="#0A0F0C" />
                     <SolidColorBrush x:Key="WillowSurfaceBrush" Color="#E6141F18" />
                     <SolidColorBrush x:Key="WillowSurfaceAltBrush" Color="#F01A2A20" />
+                    <SolidColorBrush x:Key="WillowPanelBrush" Color="#FC0E1711" />
                     <SolidColorBrush x:Key="WillowBorderBrush" Color="#22FFFFFF" />
                     <SolidColorBrush x:Key="WillowTextBrush" Color="#F0F6F1" />
                     <SolidColorBrush x:Key="WillowMutedBrush" Color="#93A99A" />
@@ -38,6 +39,7 @@
                     <SolidColorBrush x:Key="WillowBackgroundBrush" Color="#F3F6F2" />
                     <SolidColorBrush x:Key="WillowSurfaceBrush" Color="#F7FFFFFF" />
                     <SolidColorBrush x:Key="WillowSurfaceAltBrush" Color="#FAEEF3EE" />
+                    <SolidColorBrush x:Key="WillowPanelBrush" Color="#FDFBFDFB" />
                     <SolidColorBrush x:Key="WillowBorderBrush" Color="#1F223027" />
                     <SolidColorBrush x:Key="WillowTextBrush" Color="#17231B" />
                     <SolidColorBrush x:Key="WillowMutedBrush" Color="#586E60" />
@@ -80,6 +82,7 @@
                 <Setter Property="FontSize" Value="32" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{ThemeResource WillowTextBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
             <Style x:Key="PageSubtitleStyle" TargetType="TextBlock">
@@ -93,6 +96,7 @@
                 <Setter Property="FontSize" Value="17" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{ThemeResource WillowTextBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
             <Style x:Key="CaptionStyle" TargetType="TextBlock">

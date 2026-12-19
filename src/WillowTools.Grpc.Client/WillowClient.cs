@@ -112,20 +112,58 @@ public sealed class WillowClient : IDisposable
         return result.Wallpapers.ToList();
     }
 
-    public async Task<OperationResult> SetWallpaperAsync(string wallpaperId, int monitorIndex)
+    public async Task<OperationResult> SetWallpaperAsync(
+        string wallpaperId,
+        int monitorIndex,
+        IReadOnlyDictionary<string, string>? properties = null)
     {
-        var result = await Desktop.SetWallpaperAsync(new GrpcCommon.SetWallpaperRequest
+        var request = new GrpcCommon.SetWallpaperRequest
         {
             WallpaperId = wallpaperId,
             MonitorIndex = monitorIndex
-        });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        };
+
+        if (properties != null)
+        {
+            foreach (var pair in properties)
+            {
+                request.Properties[pair.Key] = pair.Value;
+            }
+        }
+
+        var result = await Desktop.SetWallpaperAsync(request);
+        return result.ToOperationResult();
+    }
+
+    public async Task<OperationResult> UpdateWallpaperSettingsAsync(
+        string wallpaperId,
+        int monitorIndex,
+        IReadOnlyDictionary<string, string> properties)
+    {
+        var request = new GrpcCommon.UpdateWallpaperSettingsRequest
+        {
+            WallpaperId = wallpaperId,
+            MonitorIndex = monitorIndex
+        };
+        foreach (var pair in properties)
+        {
+            request.Properties[pair.Key] = pair.Value;
+        }
+
+        var result = await Desktop.UpdateWallpaperSettingsAsync(request);
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> CloseWallpaperAsync(int monitorIndex)
     {
         var result = await Desktop.CloseWallpaperAsync(new GrpcCommon.CloseWallpaperRequest { MonitorIndex = monitorIndex });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
+    }
+
+    public async Task<OperationResult> DeleteWallpaperAsync(string wallpaperId)
+    {
+        var result = await Desktop.DeleteWallpaperAsync(new GrpcCommon.DeleteWallpaperRequest { WallpaperId = wallpaperId });
+        return result.ToOperationResult();
     }
 
     public async Task<IReadOnlyList<GrpcCommon.WidgetInfo>> GetWidgetsAsync()
@@ -146,13 +184,19 @@ public sealed class WillowClient : IDisposable
             Height = height,
             AutoPlace = autoPlace
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> UnloadWidgetAsync(string widgetId)
     {
         var result = await Widgets.UnloadWidgetAsync(new GrpcCommon.UnloadWidgetRequest { WidgetId = widgetId });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
+    }
+
+    public async Task<OperationResult> DeleteWidgetAsync(string widgetId)
+    {
+        var result = await Widgets.DeleteWidgetAsync(new GrpcCommon.DeleteWidgetRequest { WidgetId = widgetId });
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> SetWidgetLockedAsync(string widgetId, bool locked)
@@ -162,13 +206,13 @@ public sealed class WillowClient : IDisposable
             WidgetId = widgetId,
             Locked = locked
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> ImportRainmeterSkinAsync(string path)
     {
         var result = await Widgets.ImportRainmeterSkinAsync(new GrpcCommon.ImportRainmeterRequest { SkinPath = path });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<GrpcCommon.TaskbarState> GetTaskbarStateAsync()
@@ -183,7 +227,7 @@ public sealed class WillowClient : IDisposable
             Opacity = opacity,
             MonitorIndex = monitorIndex
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> SetTaskbarModeAsync(TaskbarMode mode, int monitorIndex = -1)
@@ -193,7 +237,7 @@ public sealed class WillowClient : IDisposable
             Mode = (GrpcCommon.TaskbarMode)mode,
             MonitorIndex = monitorIndex
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> SetTaskbarColorAsync(string color, int monitorIndex = -1)
@@ -203,26 +247,26 @@ public sealed class WillowClient : IDisposable
             Color = color,
             MonitorIndex = monitorIndex
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> SetTaskbarAutoHideAsync(bool enabled)
     {
         var result = await Taskbar.SetAutoHideAsync(new GrpcCommon.SetAutoHideRequest { Enabled = enabled });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> SetTaskbarVisibleAsync(bool visible)
     {
         var result = await Taskbar.SetVisibleAsync(new GrpcCommon.SetVisibleRequest { Visible = visible });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> MatchTaskbarColorAsync(int monitorIndex = -1)
     {
         var result = await Taskbar.MatchDesktopColorAsync(
             new GrpcCommon.MatchDesktopColorRequest { MonitorIndex = monitorIndex });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<GrpcCommon.SettingsModel> GetSettingsAsync()
@@ -233,13 +277,13 @@ public sealed class WillowClient : IDisposable
     public async Task<OperationResult> UpdateSettingsAsync(GrpcCommon.SettingsModel settings)
     {
         var result = await Settings.UpdateSettingsAsync(settings);
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> ResetSettingsAsync()
     {
         var result = await Settings.ResetSettingsAsync(new GrpcCommon.Empty());
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<string> ExportSettingsAsync()
@@ -251,7 +295,7 @@ public sealed class WillowClient : IDisposable
     public async Task<OperationResult> ImportSettingsAsync(string json)
     {
         var result = await Settings.ImportSettingsAsync(new GrpcCommon.ImportSettingsRequest { Json = json });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<IReadOnlyList<GrpcCommon.ProfileSummary>> GetProfilesAsync()
@@ -267,19 +311,19 @@ public sealed class WillowClient : IDisposable
             Name = name,
             Description = description
         });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> ApplyProfileAsync(string profileId)
     {
         var result = await Profiles.ApplyProfileAsync(new GrpcCommon.ApplyProfileRequest { ProfileId = profileId });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<OperationResult> DeleteProfileAsync(string profileId)
     {
         var result = await Profiles.DeleteProfileAsync(new GrpcCommon.DeleteProfileRequest { ProfileId = profileId });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<IReadOnlyList<GrpcCommon.ScheduleEntry>> GetScheduleAsync()
@@ -293,7 +337,7 @@ public sealed class WillowClient : IDisposable
         var model = new GrpcCommon.ScheduleModel();
         model.Entries.AddRange(entries);
         var result = await Profiles.UpdateScheduleAsync(model);
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public async Task<IReadOnlyList<GrpcCommon.GalleryItem>> GetGalleryAsync()
@@ -305,7 +349,7 @@ public sealed class WillowClient : IDisposable
     public async Task<OperationResult> InstallGalleryItemAsync(string itemId)
     {
         var result = await Gallery.InstallItemAsync(new GrpcCommon.InstallGalleryItemRequest { ItemId = itemId });
-        return new OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToOperationResult();
     }
 
     public void Dispose()

@@ -8,8 +8,9 @@ public interface IWallpaperEngine
     Task<IReadOnlyList<WallpaperInfo>> GetWallpapersAsync();
     Task<IReadOnlyDictionary<int, WallpaperInfo>> GetActiveWallpapersAsync();
     Task<OperationResult> SetWallpaperAsync(string wallpaperId, int monitorIndex, IReadOnlyDictionary<string, string>? properties = null);
+    Task<OperationResult> UpdateWallpaperSettingsAsync(string wallpaperId, int monitorIndex, IReadOnlyDictionary<string, string> properties);
     Task<OperationResult> CloseWallpaperAsync(int monitorIndex);
-    Task<OperationResult> PreviewWallpaperAsync(string wallpaperId, int width, int height);
+    Task<OperationResult> DeleteWallpaperAsync(string wallpaperId);
     
     event EventHandler<WallpaperChangedEventArgs>? WallpaperChanged;
     event EventHandler<WallpaperErrorEventArgs>? WallpaperError;

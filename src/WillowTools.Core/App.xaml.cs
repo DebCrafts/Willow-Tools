@@ -63,25 +63,28 @@ public partial class App : System.Windows.Application
 
             var settingsService = _host.Services.GetRequiredService<Svc.ISettingsService>();
             var settings = await settingsService.GetSettingsAsync();
-            StartupRegistration.Apply(settings.StartWithWindows);
+            StartupRegistration.Apply(settings.StartWithWindows, !settings.StartMinimized);
             settingsService.SettingsChanged += (_, args) =>
             {
                 if (args.Section is "General" or "All")
                 {
-                    _ = settingsService.GetSettingsAsync().ContinueWith(
-                        task => StartupRegistration.Apply(task.Result.StartWithWindows),
-                        TaskScheduler.Default);
+                    var current = settingsService.CurrentSettings;
+                    StartupRegistration.Apply(current.StartWithWindows, !current.StartMinimized);
                 }
             };
 
-            await _host.Services.GetRequiredService<Svc.IWidgetHostService>().InitializeAsync();
+            // Parallelize independent startup tasks
+            var widgetHost = _host.Services.GetRequiredService<Svc.IWidgetHostService>();
             var wallpaperEngine = _host.Services.GetRequiredService<Svc.IWallpaperEngine>();
-            if (wallpaperEngine is WallpaperEngine concreteWallpaperEngine)
-            {
-                await concreteWallpaperEngine.RestoreStateAsync();
-            }
+            var previewService = _host.Services.GetRequiredService<WallpaperPreviewService>();
 
-            _host.Services.GetRequiredService<WallpaperPreviewService>().Prewarm();
+            await Task.WhenAll(
+                widgetHost.InitializeAsync(),
+                wallpaperEngine is WallpaperEngine concreteWallpaperEngine
+                    ? concreteWallpaperEngine.RestoreStateAsync()
+                    : Task.CompletedTask,
+                Task.Run(() => previewService.Prewarm())
+            );
 
             _trayIcon = _host.Services.GetRequiredService<TrayIcon>();
             Log.Information("Willow Tools Core started successfully");
@@ -103,12 +106,21 @@ public partial class App : System.Windows.Application
         Directory.CreateDirectory(AppPaths.Logs);
         var logPath = Path.Combine(AppPaths.Logs, "core-.log");
 
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
+        var isDevelopment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development" ||
+                            Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") == "Development" ||
+                            System.Diagnostics.Debugger.IsAttached;
+
+        var config = new LoggerConfiguration()
+            .MinimumLevel.ControlledBy(new Serilog.Core.LoggingLevelSwitch(isDevelopment ? Serilog.Events.LogEventLevel.Debug : Serilog.Events.LogEventLevel.Information))
             .Enrich.FromLogContext()
-            .WriteTo.Console()
-            .WriteTo.File(logPath, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7)
-            .CreateLogger();
+            .WriteTo.File(logPath, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 7, buffered: true, flushToDiskInterval: TimeSpan.FromSeconds(5));
+
+        if (isDevelopment)
+        {
+            config.WriteTo.Console();
+        }
+
+        Log.Logger = config.CreateLogger();
     }
 
     private bool AcquireSingleInstanceMutex()

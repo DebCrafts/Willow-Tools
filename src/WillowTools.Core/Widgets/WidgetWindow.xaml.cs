@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Threading;
 using WillowTools.Common.Services;
 using WillowTools.Core.Native;
 
@@ -18,7 +17,7 @@ public partial class WidgetWindow : Window
     private readonly Action<WidgetInfo, bool> _onLockChanged;
     private readonly Action<WidgetInfo> _onClose;
     private readonly bool _baseTopmost;
-    private DispatcherTimer? _desktopTimer;
+    private readonly DesktopVisibilityManager? _visibilityManager;
     private bool _forcedTopmost;
     private bool _isClosed;
     private bool _locked;
@@ -28,7 +27,8 @@ public partial class WidgetWindow : Window
         FrameworkElement content,
         Action<WidgetInfo, double, double> onMoved,
         Action<WidgetInfo, bool> onLockChanged,
-        Action<WidgetInfo> onClose)
+        Action<WidgetInfo> onClose,
+        DesktopVisibilityManager? visibilityManager = null)
     {
         InitializeComponent();
 
@@ -38,6 +38,7 @@ public partial class WidgetWindow : Window
         _onClose = onClose;
         _locked = widget.Locked;
         _baseTopmost = widget.Layer >= 2;
+        _visibilityManager = visibilityManager;
         ContentHost.Content = content;
 
         Title = widget.Name;
@@ -86,27 +87,28 @@ public partial class WidgetWindow : Window
 
             if (!_baseTopmost)
             {
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-                timer.Tick += (_, _) => KeepVisibleOnDesktop();
-                timer.Start();
-                _desktopTimer = timer;
+                _visibilityManager?.Register(this);
             }
         };
         Closed += (_, _) =>
         {
             _isClosed = true;
-            _desktopTimer?.Stop();
+            if (!_baseTopmost)
+            {
+                _visibilityManager?.Unregister(this);
+            }
             _onClose(_widget);
             (ContentHost.Content as IDisposable)?.Dispose();
         };
     }
 
+    public bool IsClosed => _isClosed;
+
     /// <summary>
-    /// Windows 11 hides normal windows when the desktop is shown (Win+D).
-    /// Desktop widgets should behave like Rainmeter skins: stay on the desktop
-    /// while it is in front, then fall behind regular windows again.
+    /// Called by the shared DesktopVisibilityManager to update this window's
+    /// visibility state based on the current foreground window.
     /// </summary>
-    private void KeepVisibleOnDesktop()
+    internal void UpdateDesktopVisibility(IntPtr foreground, bool isDesktop, bool ownProcess)
     {
         if (_isClosed)
         {
@@ -119,21 +121,16 @@ public partial class WidgetWindow : Window
             return;
         }
 
-        var foreground = NativeMethods.GetForegroundWindow();
-        var ownProcess = foreground != IntPtr.Zero &&
-            NativeMethods.GetWindowThreadProcessId(foreground, out var owner) != 0 &&
-            owner == (uint)Environment.ProcessId;
-
-        if (NativeMethods.IsDesktopWindow(foreground) || ownProcess)
+        if (isDesktop || ownProcess)
         {
             if (WindowState == WindowState.Minimized)
             {
                 WindowState = WindowState.Normal;
             }
 
-            if (!Topmost)
+            if (!_forcedTopmost)
             {
-                Topmost = true;
+                OverlayWindowHelper.SetTopmost(handle, true);
                 _forcedTopmost = true;
             }
 
@@ -144,7 +141,7 @@ public partial class WidgetWindow : Window
             // Drop back into the normal z-order. Pushing the window to
             // HWND_BOTTOM puts it below the desktop wallpaper and hides it.
             _forcedTopmost = false;
-            Topmost = false;
+            OverlayWindowHelper.SetTopmost(handle, false);
         }
     }
 
@@ -188,17 +185,6 @@ public partial class WidgetWindow : Window
             return;
         }
 
-        var style = NativeMethods.GetWindowLong(handle, NativeMethods.GWL_EXSTYLE);
-        if (enabled)
-        {
-            style |= NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE;
-        }
-        else
-        {
-            style &= ~NativeMethods.WS_EX_TRANSPARENT;
-            style &= ~NativeMethods.WS_EX_NOACTIVATE;
-        }
-
-        NativeMethods.SetWindowLong(handle, NativeMethods.GWL_EXSTYLE, style);
+        OverlayWindowHelper.SetClickThrough(handle, enabled);
     }
 }

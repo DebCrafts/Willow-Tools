@@ -1,0 +1,356 @@
+<Page
+    x:Class="WillowTools.UI.WinUI.Pages.GuidePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent"
+    NavigationCacheMode="Required">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Padding="28,20,28,28" Spacing="14" MaxWidth="1180">
+
+            <StackPanel>
+                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Guide" />
+                <TextBlock Style="{StaticResource PageSubtitleStyle}"
+                           Text="Everything Willow can do, and the quickest way to get there." />
+            </StackPanel>
+
+            <Border Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Three steps to a living desktop"
+                               Style="{StaticResource SectionTitleStyle}" />
+
+                    <Grid x:Name="GuideStepsGrid" ColumnSpacing="18" RowSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel x:Name="GuideStep1" Spacing="7">
+                            <Border Width="30" Height="30" CornerRadius="15"
+                                    HorizontalAlignment="Left"
+                                    Background="#238FCBA1"
+                                    BorderBrush="#4D8FCBA1"
+                                    BorderThickness="1">
+                                <TextBlock Text="1" FontWeight="SemiBold" FontSize="13"
+                                           Foreground="#8FCBA1"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Choose a wallpaper" FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Open Wallpapers, pick a display at the top right, then press Apply on a card." />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GuideStep2" Grid.Column="1" Spacing="7">
+                            <Border Width="30" Height="30" CornerRadius="15"
+                                    HorizontalAlignment="Left"
+                                    Background="#238FCBA1"
+                                    BorderBrush="#4D8FCBA1"
+                                    BorderThickness="1">
+                                <TextBlock Text="2" FontWeight="SemiBold" FontSize="13"
+                                           Foreground="#8FCBA1"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Hover, then click to tune" FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Video and GIF cards play while you hover. Click a card to open its colour, framing and speed controls." />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GuideStep3" Grid.Column="2" Spacing="7">
+                            <Border Width="30" Height="30" CornerRadius="15"
+                                    HorizontalAlignment="Left"
+                                    Background="#238FCBA1"
+                                    BorderBrush="#4D8FCBA1"
+                                    BorderThickness="1">
+                                <TextBlock Text="3" FontWeight="SemiBold" FontSize="13"
+                                           Foreground="#8FCBA1"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Save the whole setup" FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Keep wallpapers, widgets and taskbar styling together as a profile, then switch on a schedule." />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Grid x:Name="GuideMainGrid" ColumnSpacing="14" RowSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="3*" />
+                    <ColumnDefinition Width="2*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="GuideWallpapersCard" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE91B;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Wallpapers" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Willow reads images, videos, animated GIFs and .webs web wallpapers from your library. Use Add wallpapers to import files or drop them into the library folder and press Refresh." />
+
+                        <Border Height="1" Background="{ThemeResource WillowSoftBorderBrush}" Margin="0,2" />
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE768;" FontSize="14" Foreground="{ThemeResource WillowMutedBrush}"
+                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Hover previews" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource WillowTextBrush}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                           Text="Video and animated GIF wallpapers play inside their card, muted. Web wallpapers show their latest rendered frame." />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE9E9;" FontSize="14" Foreground="{ThemeResource WillowMutedBrush}"
+                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Click to adjust" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource WillowTextBrush}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                           Text="A click opens the settings panel. On narrow windows it floats above the gallery so the cards keep their room." />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE7F4;" FontSize="14" Foreground="{ThemeResource WillowMutedBrush}"
+                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Several displays" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource WillowTextBrush}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                           Text="Each display can show a different wallpaper. Choose the target display before applying or adjusting." />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE74D;" FontSize="14" Foreground="{ThemeResource WillowMutedBrush}"
+                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Delete and tidy up" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource WillowTextBrush}" />
+                                <TextBlock Style="{StaticResource CaptionStyle}"
+                                           Text="Delete removes one file from the library. Press Select to check several cards, then Delete selected to clear them at once. Built-in solid colours always stay." />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="GuideColourCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE790;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Colour and motion" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="The adjustment panel sits on the right. Every change reaches the desktop as you drag, then is remembered for that wallpaper." />
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="Brightness · Contrast · Saturation · Hue"
+                                       FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Fine colour shaping, with Original, Vivid, Soft and Noir presets for a quick start." />
+                        </StackPanel>
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="Zoom and playback speed"
+                                       FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Zoom crops into the frame without re-encoding. Videos can play slower or faster." />
+                        </StackPanel>
+
+                        <Border Padding="10,8" CornerRadius="9" Background="#128FCBA1" BorderBrush="#2E8FCBA1" BorderThickness="1">
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Colour controls apply to video, GIF and web wallpapers. Static images and solid colours are drawn by Windows itself." />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid x:Name="GuideWidgetsGrid" ColumnSpacing="14" RowSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="GuideWidgetsCard" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="9">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE8A9;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Widgets" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Widgets live on the desktop, not inside the dashboard. Add one from Widgets, then drag it where you want it." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Right-click a widget for click-through, always-on-top and close. Willow restores widgets when Core starts again." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Import Rainmeter skins with Import Rainmeter skin. String meters, Time, CPU, Memory and String measures are supported today." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Delete removes an imported skin and its copied files. Select checks several skins for a single Delete selected action. Built-in widgets and plugins stay put." />
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="GuideTaskbarCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="9">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE7C4;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Taskbar" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Pick a material — Clear, Blur, Acrylic, Fluent, solid tint or wallpaper tint — and tune transparency and colour. Each change applies instantly." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Match wallpaper samples the current desktop colour. Auto-hide and full hiding are reversible from the page, the tray icon or Ctrl + Alt + Shift + T." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Willow re-applies your style after Explorer restarts and restores the native taskbar when it exits." />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid x:Name="GuideProfilesGrid" ColumnSpacing="14" RowSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="GuideProfilesCard" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="9">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE8F1;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Profiles and schedules" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="A profile captures every display's wallpaper, open widgets and their positions, taskbar styling and the dashboard theme." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Save the current setup from Profiles. Applying a profile replaces the current wallpapers, widgets, taskbar style and theme." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Automatic switching checks every 20 seconds. Choose a profile, a time and the days it should run." />
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="GuideSettingsCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                    <StackPanel Spacing="9">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                            <TextBlock Text="Settings and upkeep" Style="{StaticResource SectionTitleStyle}" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Start Willow with Windows and choose whether the dashboard opens or Core stays in the background." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Playback controls pause live wallpapers in fullscreen or on battery. The frame cap keeps animated web wallpapers calm." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="Export or import settings as JSON, open the wallpaper folder or logs, and reset Willow without touching your wallpapers." />
+                        <TextBlock Style="{StaticResource CaptionStyle}"
+                                   Text="The dot beside Willow Tools shows Core at a glance: green when connected, red when offline." />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Style="{StaticResource CardBorderStyle}" Padding="20,18">
+                <StackPanel Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE897;" FontSize="16" Foreground="#8FCBA1" VerticalAlignment="Center" />
+                        <TextBlock Text="If something looks wrong" Style="{StaticResource SectionTitleStyle}" />
+                    </StackPanel>
+
+                    <Grid x:Name="GuideTroubleshootGrid" ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel x:Name="GuideTrouble1" Spacing="3">
+                            <TextBlock Text="The dot beside Willow Tools is red" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="A red dot means Core is offline. Press Reconnect in the banner. If it stays red, start Willow Tools Core or check the log folder." />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GuideTrouble2" Grid.Column="1" Spacing="3">
+                            <TextBlock Text="A live wallpaper is frozen" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="It may be paused by fullscreen or battery rules, or waiting on a slow web page. Check Playback in Settings." />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GuideTrouble3" Grid.Row="1" Spacing="3">
+                            <TextBlock Text="The taskbar disappeared" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Press Ctrl + Alt + Shift + T, use the tray icon, or open Taskbar and press Restore taskbar now." />
+                        </StackPanel>
+
+                        <StackPanel x:Name="GuideTrouble4" Grid.Row="1" Grid.Column="1" Spacing="3">
+                            <TextBlock Text="Where files live" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource WillowTextBrush}" />
+                            <TextBlock Style="{StaticResource CaptionStyle}"
+                                       Text="Wallpapers: %LOCALAPPDATA%\WillowTools\Wallpapers · logs and settings: %LOCALAPPDATA%\WillowTools." />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Open wallpaper folder"
+                                Click="OnOpenWallpapersClick"
+                                Style="{StaticResource SoftButtonStyle}"
+                                CornerRadius="9" />
+                        <Button Content="Open logs"
+                                Click="OnOpenLogsClick"
+                                Style="{StaticResource SoftButtonStyle}"
+                                CornerRadius="9" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource CaptionStyle}"
+                       HorizontalAlignment="Center"
+                       Text="Willow Tools keeps everything local. Nothing leaves your PC unless a web wallpaper loads content from the internet." />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

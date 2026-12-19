@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
+using System.Windows.Interop;
 using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
 using WillowTools.Common;
 using WillowTools.Common.Services;
+using WillowTools.Core.Native;
 
 namespace WillowTools.Core.Shell;
 
@@ -13,9 +16,13 @@ namespace WillowTools.Core.Shell;
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
+    private const int RestoreTaskbarHotkeyId = 0x5749;
+    private const uint RestoreTaskbarKey = 0x54;
+
     private readonly NotifyIcon _notifyIcon;
     private readonly ITaskbarManager _taskbarManager;
     private readonly ILogger<TrayIcon> _logger;
+    private bool _hotkeyRegistered;
     private bool _disposed;
 
     public TrayIcon(ITaskbarManager taskbarManager, ILogger<TrayIcon> logger)
@@ -43,10 +50,47 @@ internal sealed class TrayIcon : IDisposable
         };
 
         _notifyIcon.DoubleClick += (_, _) => OpenUi();
-        _notifyIcon.BalloonTipTitle = "Willow Tools is running";
-        _notifyIcon.BalloonTipText = "Your desktop, widgets and taskbar are ready. Double-click the tray icon to open the dashboard.";
-        _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
-        _notifyIcon.ShowBalloonTip(2500);
+
+        _hotkeyRegistered = NativeMethods.RegisterHotKey(
+            IntPtr.Zero,
+            RestoreTaskbarHotkeyId,
+            NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT,
+            RestoreTaskbarKey);
+
+        if (_hotkeyRegistered)
+        {
+            ComponentDispatcher.ThreadPreprocessMessage += OnThreadPreprocessMessage;
+        }
+        else
+        {
+            _logger.LogWarning("Ctrl+Alt+Shift+T is already in use; the taskbar rescue shortcut is unavailable");
+        }
+
+        // Only show balloon tip on first run
+        var firstRun = !Registry.CurrentUser.OpenSubKey(@"Software\WillowTools", false)?.GetValue("FirstRunShown")?.Equals(true) ?? true;
+        if (firstRun)
+        {
+            _notifyIcon.BalloonTipTitle = "Willow Tools is running";
+            _notifyIcon.BalloonTipText = "Your desktop, widgets and taskbar are ready. Double-click the tray icon to open the dashboard.";
+            _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
+            _notifyIcon.ShowBalloonTip(2500);
+            
+            // Mark first run as shown
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\WillowTools");
+            key.SetValue("FirstRunShown", true);
+        }
+    }
+
+    private void OnThreadPreprocessMessage(ref MSG msg, ref bool handled)
+    {
+        if (msg.message != NativeMethods.WM_HOTKEY ||
+            msg.wParam.ToInt32() != RestoreTaskbarHotkeyId)
+        {
+            return;
+        }
+
+        handled = true;
+        _ = RestoreTaskbarAsync();
     }
 
     private void OpenUi()
@@ -108,6 +152,14 @@ internal sealed class TrayIcon : IDisposable
         }
 
         _disposed = true;
+
+        if (_hotkeyRegistered)
+        {
+            ComponentDispatcher.ThreadPreprocessMessage -= OnThreadPreprocessMessage;
+            NativeMethods.UnregisterHotKey(IntPtr.Zero, RestoreTaskbarHotkeyId);
+            _hotkeyRegistered = false;
+        }
+
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
     }

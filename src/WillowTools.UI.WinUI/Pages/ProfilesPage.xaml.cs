@@ -26,6 +26,89 @@ public sealed partial class ProfilesPage : Page
         InitializeComponent();
         ProfilesList.ItemsSource = _profiles;
         ScheduleList.ItemsSource = _schedule;
+
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
+        UpdateResponsiveLayout();
+    }
+
+    private void UpdateResponsiveLayout()
+    {
+        var narrow = ActualWidth < 820;
+
+        if (narrow)
+        {
+            Grid.SetRow(ProfileNameBox, 0);
+            Grid.SetColumn(ProfileNameBox, 0);
+            Grid.SetColumnSpan(ProfileNameBox, 3);
+            Grid.SetRow(ProfileDescriptionBox, 1);
+            Grid.SetColumn(ProfileDescriptionBox, 0);
+            Grid.SetColumnSpan(ProfileDescriptionBox, 3);
+            Grid.SetRow(SaveProfileButton, 2);
+            Grid.SetColumn(SaveProfileButton, 0);
+            Grid.SetColumnSpan(SaveProfileButton, 3);
+            SaveProfileButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        else
+        {
+            Grid.SetRow(ProfileNameBox, 0);
+            Grid.SetColumn(ProfileNameBox, 0);
+            Grid.SetColumnSpan(ProfileNameBox, 1);
+            Grid.SetRow(ProfileDescriptionBox, 0);
+            Grid.SetColumn(ProfileDescriptionBox, 1);
+            Grid.SetColumnSpan(ProfileDescriptionBox, 1);
+            Grid.SetRow(SaveProfileButton, 0);
+            Grid.SetColumn(SaveProfileButton, 2);
+            Grid.SetColumnSpan(SaveProfileButton, 1);
+            SaveProfileButton.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+
+        ScheduleEditorGrid.ColumnDefinitions[0].Width = narrow
+            ? new GridLength(1, GridUnitType.Star)
+            : new GridLength(220);
+        ScheduleEditorGrid.ColumnDefinitions[2].Width = narrow
+            ? new GridLength(0)
+            : new GridLength(1, GridUnitType.Star);
+
+        if (narrow)
+        {
+            Grid.SetRow(ScheduleProfilePicker, 0);
+            Grid.SetColumn(ScheduleProfilePicker, 0);
+            Grid.SetColumnSpan(ScheduleProfilePicker, 4);
+            ScheduleProfilePicker.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+            Grid.SetRow(ScheduleTime, 1);
+            Grid.SetColumn(ScheduleTime, 0);
+            Grid.SetColumnSpan(ScheduleTime, 1);
+            ScheduleTime.HorizontalAlignment = HorizontalAlignment.Left;
+
+            Grid.SetRow(DayPanel, 2);
+            Grid.SetColumn(DayPanel, 0);
+            Grid.SetColumnSpan(DayPanel, 4);
+
+            Grid.SetRow(AddScheduleButton, 1);
+            Grid.SetColumn(AddScheduleButton, 3);
+            Grid.SetColumnSpan(AddScheduleButton, 1);
+        }
+        else
+        {
+            Grid.SetRow(ScheduleProfilePicker, 0);
+            Grid.SetColumn(ScheduleProfilePicker, 0);
+            Grid.SetColumnSpan(ScheduleProfilePicker, 1);
+            ScheduleProfilePicker.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+            Grid.SetRow(ScheduleTime, 0);
+            Grid.SetColumn(ScheduleTime, 1);
+            Grid.SetColumnSpan(ScheduleTime, 1);
+            ScheduleTime.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+            Grid.SetRow(DayPanel, 0);
+            Grid.SetColumn(DayPanel, 2);
+            Grid.SetColumnSpan(DayPanel, 1);
+
+            Grid.SetRow(AddScheduleButton, 0);
+            Grid.SetColumn(AddScheduleButton, 3);
+            Grid.SetColumnSpan(AddScheduleButton, 1);
+        }
     }
 
     private CheckBox[] Days => new[]
@@ -92,7 +175,7 @@ public sealed partial class ProfilesPage : Page
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
-            ShowStatus(false, "Willow Core is offline", "Profiles could not be loaded. Reconnect and try again.");
+            Ui.ShowStatus(StatusBar, false, "Willow Core is offline", "Profiles could not be loaded. Reconnect and try again.");
         }
         finally
         {
@@ -105,25 +188,22 @@ public sealed partial class ProfilesPage : Page
         var name = ProfileNameBox.Text.Trim();
         if (name.Length == 0)
         {
-            ShowStatus(false, "Give the profile a name", "The name is used to identify the saved setup.");
+            Ui.ShowStatus(StatusBar, false, "Give the profile a name", "The name is used to identify the saved setup.");
             return;
         }
 
-        try
-        {
-            var result = await _client.SaveProfileAsync(name, ProfileDescriptionBox.Text.Trim());
-            ShowStatus(result.Success, result.Success ? "Profile saved" : "Could not save", result.Message);
-            if (result.Success)
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not save",
+            () => _client.SaveProfileAsync(name, ProfileDescriptionBox.Text.Trim()),
+            "Profile saved",
+            null,
+            async () =>
             {
                 ProfileNameBox.Text = string.Empty;
                 ProfileDescriptionBox.Text = string.Empty;
                 await RefreshAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+            });
     }
 
     private async void OnApplyProfileClick(object sender, RoutedEventArgs e)
@@ -133,20 +213,19 @@ public sealed partial class ProfilesPage : Page
             return;
         }
 
-        try
-        {
-            ShowStatus(true, "Applying…", $"Switching the desktop to “{row.Name}”.");
-            var result = await _client.ApplyProfileAsync(row.Id);
-            ShowStatus(result.Success, result.Success ? "Profile applied" : "Could not apply", result.Message);
-            await RefreshAsync();
+        Ui.ShowStatus(StatusBar, true, "Applying…", $"Switching the desktop to “{row.Name}”.");
 
-            // The profile carries a theme; push it into the dashboard too.
-            await ((App)Application.Current).ApplyThemeFromSettingsAsync();
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not apply",
+            () => _client.ApplyProfileAsync(row.Id),
+            "Profile applied",
+            null,
+            async () =>
+            {
+                await RefreshAsync();
+                await ((App)Application.Current).ApplyThemeFromSettingsAsync();
+            });
     }
 
     private async void OnDeleteProfileClick(object sender, RoutedEventArgs e)
@@ -156,31 +235,30 @@ public sealed partial class ProfilesPage : Page
             return;
         }
 
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = $"Delete “{row.Name}”?",
-            Content = "The saved setup is removed. Your current desktop stays as it is.",
-            PrimaryButtonText = "Delete",
-            CloseButtonText = "Keep",
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (!await Ui.ConfirmAsync(
+                this,
+                $"Delete “{row.Name}”?",
+                "The saved setup is removed. Your current desktop stays as it is.",
+                "Delete",
+                "Keep"))
         {
             return;
         }
 
-        var result = await _client.DeleteProfileAsync(row.Id);
-        ShowStatus(result.Success, result.Success ? "Profile deleted" : "Could not delete", result.Message);
-        await RefreshAsync();
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not delete",
+            () => _client.DeleteProfileAsync(row.Id),
+            "Profile deleted",
+            null,
+            RefreshAsync);
     }
 
     private async void OnAddScheduleClick(object sender, RoutedEventArgs e)
     {
         if (ScheduleProfilePicker.SelectedItem is not GrpcCommon.ProfileSummary profile)
         {
-            ShowStatus(false, "Pick a profile first", "Save a profile, then choose it for the schedule.");
+            Ui.ShowStatus(StatusBar, false, "Pick a profile first", "Save a profile, then choose it for the schedule.");
             return;
         }
 
@@ -216,9 +294,13 @@ public sealed partial class ProfilesPage : Page
             .Append(entry)
             .ToList();
 
-        var result = await _client.UpdateScheduleAsync(entries);
-        ShowStatus(result.Success, result.Success ? "Schedule updated" : "Could not update", result.Message);
-        await RefreshAsync();
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not update",
+            () => _client.UpdateScheduleAsync(entries),
+            "Schedule updated",
+            null,
+            RefreshAsync);
     }
 
     private async void OnRemoveScheduleClick(object sender, RoutedEventArgs e)
@@ -240,17 +322,13 @@ public sealed partial class ProfilesPage : Page
             })
             .ToList();
 
-        var result = await _client.UpdateScheduleAsync(entries);
-        ShowStatus(result.Success, result.Success ? "Schedule updated" : "Could not update", result.Message);
-        await RefreshAsync();
-    }
-
-    private void ShowStatus(bool success, string title, string message)
-    {
-        StatusBar.Severity = success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
-        StatusBar.Title = title;
-        StatusBar.Message = message;
-        StatusBar.IsOpen = true;
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not update",
+            () => _client.UpdateScheduleAsync(entries),
+            "Schedule updated",
+            null,
+            RefreshAsync);
     }
 
     private static string FormatDays(string days)

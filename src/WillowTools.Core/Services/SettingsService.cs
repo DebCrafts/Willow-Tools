@@ -2,12 +2,25 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using WillowTools.Common.Services;
+using WillowTools.Core.Storage;
 
 namespace WillowTools.Core.Services;
 
-public class SettingsService : ISettingsService
+public class SettingsService : ISettingsService, IDisposable
 {
-    private readonly string _settingsPath;
+    private static readonly JsonSerializerOptions s_exportOptions = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private static readonly JsonSerializerOptions s_importOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly JsonStore<SettingsModel> _settingsStore;
+    private readonly JsonStore<ApplicationRulesModel> _rulesStore;
     private SettingsModel _settings = new();
     private ApplicationRulesModel _applicationRules = new();
     private readonly SemaphoreSlim _settingsLock = new(1, 1);
@@ -22,30 +35,82 @@ public class SettingsService : ISettingsService
             "WillowTools");
         Directory.CreateDirectory(appDataPath);
         
-        _settingsPath = Path.Combine(appDataPath, "settings.json");
-        var rulesPath = Path.Combine(appDataPath, "application-rules.json");
+        _settingsStore = new JsonStore<SettingsModel>(Path.Combine(appDataPath, "settings.json"));
+        _rulesStore = new JsonStore<ApplicationRulesModel>(Path.Combine(appDataPath, "application-rules.json"));
         
-        LoadSettings();
-        LoadApplicationRules();
+        _settings = _settingsStore.Load(new SettingsModel());
+        _applicationRules = _rulesStore.Load(new ApplicationRulesModel());
     }
+
+    public SettingsModel CurrentSettings => Volatile.Read(ref _settings);
 
     public Task<SettingsModel> GetSettingsAsync()
     {
-        return Task.FromResult(_settings);
+        return Task.FromResult(CurrentSettings);
     }
 
     public Task<OperationResult> UpdateSettingsAsync(SettingsModel settings)
     {
-        _settings = settings with { };
-        SaveSettings();
-        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs("All"));
+        string? changedSection = null;
+        
+        lock (_settingsLock)
+        {
+            // Determine which section changed for more granular events
+            if (_settings.StartMinimized != settings.StartMinimized ||
+                _settings.StartWithWindows != settings.StartWithWindows ||
+                _settings.CheckUpdates != settings.CheckUpdates ||
+                _settings.Language != settings.Language)
+            {
+                changedSection = "General";
+            }
+            else if (_settings.Theme != settings.Theme)
+            {
+                changedSection = "Theme";
+            }
+            else if (_settings.PauseOnFullscreen != settings.PauseOnFullscreen ||
+                     _settings.PauseOnBattery != settings.PauseOnBattery ||
+                     _settings.MaxFps != settings.MaxFps ||
+                     _settings.HardwareAcceleration != settings.HardwareAcceleration)
+            {
+                changedSection = "Performance";
+            }
+            else if (_settings.Arrangement != settings.Arrangement ||
+                     _settings.SlideshowEnabled != settings.SlideshowEnabled ||
+                     _settings.SlideshowIntervalSeconds != settings.SlideshowIntervalSeconds ||
+                     _settings.Transition != settings.Transition)
+            {
+                changedSection = "Wallpaper";
+            }
+            else if (!_settings.Taskbar.Equals(settings.Taskbar))
+            {
+                changedSection = "Taskbar";
+            }
+            else if (!_settings.Widgets.Equals(settings.Widgets))
+            {
+                changedSection = "Widgets";
+            }
+            else
+            {
+                changedSection = "All";
+            }
+
+            Volatile.Write(ref _settings, settings with { });
+            _settingsStore.Save(_settings);
+        }
+        // lock release publishes the new snapshot to CurrentSettings readers.
+
+        SettingsChanged?.Invoke(this, new SettingsChangedEventArgs(changedSection));
         return Task.FromResult(OperationResult.Ok("Settings updated"));
     }
 
     public Task<OperationResult> ResetSettingsAsync()
     {
-        _settings = new SettingsModel();
-        SaveSettings();
+        lock (_settingsLock)
+        {
+            Volatile.Write(ref _settings, new SettingsModel());
+            _settingsStore.Save(_settings);
+        }
+
         SettingsChanged?.Invoke(this, new SettingsChangedEventArgs("All"));
         return Task.FromResult(OperationResult.Ok("Settings reset to defaults"));
     }
@@ -57,8 +122,12 @@ public class SettingsService : ISettingsService
 
     public Task<OperationResult> UpdateApplicationRulesAsync(ApplicationRulesModel rules)
     {
-        _applicationRules = rules with { };
-        SaveApplicationRules();
+        lock (_rulesLock)
+        {
+            Volatile.Write(ref _applicationRules, rules with { });
+            _rulesStore.Save(_applicationRules);
+        }
+
         return Task.FromResult(OperationResult.Ok("Application rules updated"));
     }
 
@@ -66,33 +135,39 @@ public class SettingsService : ISettingsService
     {
         var export = new
         {
-            Settings = _settings,
+            Settings = CurrentSettings,
             ApplicationRules = _applicationRules,
             ExportedAt = DateTimeOffset.UtcNow
         };
-        return Task.FromResult(JsonSerializer.Serialize(export, new JsonSerializerOptions { WriteIndented = true }));
+        // Use cached options to avoid allocation
+        return Task.FromResult(JsonSerializer.Serialize(export, s_exportOptions));
     }
 
     public Task<OperationResult> ImportSettingsAsync(string json)
     {
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            
-            if (root.TryGetProperty("Settings", out var settingsElement))
+            // Single parse with cached options
+            var export = JsonSerializer.Deserialize<SettingsExport>(json, s_importOptions);
+            if (export?.Settings != null)
             {
-                _settings = JsonSerializer.Deserialize<SettingsModel>(settingsElement.GetRawText()) ?? new SettingsModel();
-                SaveSettings();
+                lock (_settingsLock)
+                {
+                    Volatile.Write(ref _settings, export.Settings);
+                    _settingsStore.Save(_settings);
+                }
+                SettingsChanged?.Invoke(this, new SettingsChangedEventArgs("All"));
             }
             
-            if (root.TryGetProperty("ApplicationRules", out var rulesElement))
+            if (export?.ApplicationRules != null)
             {
-                _applicationRules = JsonSerializer.Deserialize<ApplicationRulesModel>(rulesElement.GetRawText()) ?? new ApplicationRulesModel();
-                SaveApplicationRules();
+                lock (_rulesLock)
+                {
+                    Volatile.Write(ref _applicationRules, export.ApplicationRules);
+                    _rulesStore.Save(_applicationRules);
+                }
             }
             
-            SettingsChanged?.Invoke(this, new SettingsChangedEventArgs("All"));
             return Task.FromResult(OperationResult.Ok("Settings imported"));
         }
         catch (Exception ex)
@@ -101,77 +176,16 @@ public class SettingsService : ISettingsService
         }
     }
 
-    private void LoadSettings()
+    public void Dispose()
     {
-        try
-        {
-            if (File.Exists(_settingsPath))
-            {
-                var json = File.ReadAllText(_settingsPath);
-                _settings = JsonSerializer.Deserialize<SettingsModel>(json) ?? new SettingsModel();
-            }
-            else
-            {
-                _settings = new SettingsModel();
-            }
-        }
-        catch
-        {
-            _settings = new SettingsModel();
-        }
+        _settingsStore.Dispose();
+        _rulesStore.Dispose();
     }
 
-    private void SaveSettings()
+    private sealed class SettingsExport
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_settingsPath, json);
-        }
-        catch (Exception)
-        {
-            // Log error
-        }
-    }
-
-    private void LoadApplicationRules()
-    {
-        var rulesPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WillowTools", "application-rules.json");
-        
-        try
-        {
-            if (File.Exists(rulesPath))
-            {
-                var json = File.ReadAllText(rulesPath);
-                _applicationRules = JsonSerializer.Deserialize<ApplicationRulesModel>(json) ?? new ApplicationRulesModel();
-            }
-            else
-            {
-                _applicationRules = new ApplicationRulesModel();
-            }
-        }
-        catch
-        {
-            _applicationRules = new ApplicationRulesModel();
-        }
-    }
-
-    private void SaveApplicationRules()
-    {
-        try
-        {
-            var rulesPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WillowTools", "application-rules.json");
-            
-            var json = JsonSerializer.Serialize(_applicationRules, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(rulesPath, json);
-        }
-        catch (Exception)
-        {
-            // Log error
-        }
+        public SettingsModel? Settings { get; set; }
+        public ApplicationRulesModel? ApplicationRules { get; set; }
+        public DateTimeOffset ExportedAt { get; set; }
     }
 }

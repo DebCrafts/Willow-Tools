@@ -2,35 +2,30 @@
     x:Class="WillowTools.UI.WinUI.Pages.ProfilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Background="Transparent">
+    Background="Transparent"
+    NavigationCacheMode="Required">
 
-    <Grid Padding="30,22,30,24" RowSpacing="12">
+    <Grid Padding="28,20,28,24">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid>
-            <StackPanel>
-                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Profiles" />
-                <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                           Text="Save the whole desktop as a profile and switch setups by hand or on a schedule." />
-            </StackPanel>
-            <TextBlock HorizontalAlignment="Right"
-                       VerticalAlignment="Bottom"
-                       Style="{StaticResource CaptionStyle}"
-                       Text="Wallpapers · widgets · taskbar · theme" />
-        </Grid>
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Style="{StaticResource PageTitleStyle}" Text="Profiles" />
+            <TextBlock Style="{StaticResource PageSubtitleStyle}"
+                       Text="Save the whole desktop as a profile and switch setups by hand or on a schedule." />
+        </StackPanel>
 
-        <InfoBar x:Name="StatusBar"
-                 Grid.Row="1"
-                 IsOpen="False"
-                 Severity="Success"
-                 IsClosable="True" />
-
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="14" MaxWidth="1060" HorizontalAlignment="Stretch" Padding="0,4,0,24">
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      HorizontalScrollMode="Disabled">
+            <StackPanel Spacing="14" Padding="0,0,0,24">
+                <InfoBar x:Name="StatusBar"
+                         IsOpen="False"
+                         Severity="Success"
+                         IsClosable="True" />
                 <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="10">
                         <StackPanel Spacing="2">
@@ -39,12 +34,17 @@
                                        Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
 
-                        <Grid ColumnSpacing="8">
+                        <Grid x:Name="SaveSetupGrid" ColumnSpacing="8" RowSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="240" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
                             <TextBox x:Name="ProfileNameBox"
                                      PlaceholderText="Profile name (e.g. Evening)"
@@ -57,7 +57,8 @@
                                      MinHeight="34"
                                      CornerRadius="9" />
 
-                            <Button Grid.Column="2"
+                            <Button x:Name="SaveProfileButton"
+                                    Grid.Column="2"
                                     Content="Save current setup"
                                     Click="OnSaveProfileClick"
                                     Style="{StaticResource AccentButtonStyle}"
@@ -91,12 +92,18 @@
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Spacing="2">
-                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{Binding Name}"
                                                                FontSize="14"
                                                                FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis"
                                                                Foreground="{ThemeResource WillowTextBrush}" />
-                                                    <Border Padding="7,2"
+                                                    <Border Grid.Column="1"
+                                                            Padding="7,2"
                                                             CornerRadius="8"
                                                             Background="#2A8FCBA1"
                                                             BorderBrush="#558FCBA1"
@@ -108,7 +115,7 @@
                                                                    CharacterSpacing="90"
                                                                    Foreground="#BDE3C8" />
                                                     </Border>
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Text="{Binding Description}"
                                                            FontSize="11"
                                                            Foreground="{ThemeResource WillowMutedBrush}"
@@ -154,13 +161,18 @@
                                        Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
 
-                        <Grid ColumnSpacing="8" RowSpacing="8">
+                        <Grid x:Name="ScheduleEditorGrid" ColumnSpacing="8" RowSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="220" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
                             <ComboBox x:Name="ScheduleProfilePicker"
                                       MinHeight="34"
@@ -173,20 +185,22 @@
                                         ClockIdentifier="24HourClock"
                                         MinHeight="34" />
 
-                            <StackPanel Grid.Column="2"
+                            <StackPanel x:Name="DayPanel"
+                                        Grid.Column="2"
                                         Orientation="Horizontal"
-                                        Spacing="6"
+                                        Spacing="0"
                                         VerticalAlignment="Center">
-                                <CheckBox x:Name="DayMon" Content="Mon" Tag="1" IsChecked="True" />
-                                <CheckBox x:Name="DayTue" Content="Tue" Tag="2" IsChecked="True" />
-                                <CheckBox x:Name="DayWed" Content="Wed" Tag="3" IsChecked="True" />
-                                <CheckBox x:Name="DayThu" Content="Thu" Tag="4" IsChecked="True" />
-                                <CheckBox x:Name="DayFri" Content="Fri" Tag="5" IsChecked="True" />
-                                <CheckBox x:Name="DaySat" Content="Sat" Tag="6" IsChecked="True" />
-                                <CheckBox x:Name="DaySun" Content="Sun" Tag="0" IsChecked="True" />
+                                <CheckBox x:Name="DayMon" Content="Mon" Tag="1" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DayTue" Content="Tue" Tag="2" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DayWed" Content="Wed" Tag="3" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DayThu" Content="Thu" Tag="4" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DayFri" Content="Fri" Tag="5" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DaySat" Content="Sat" Tag="6" IsChecked="True" MinWidth="0" FontSize="11" />
+                                <CheckBox x:Name="DaySun" Content="Sun" Tag="0" IsChecked="True" MinWidth="0" FontSize="11" />
                             </StackPanel>
 
-                            <Button Grid.Column="3"
+                            <Button x:Name="AddScheduleButton"
+                                    Grid.Column="3"
                                     Content="Add switch"
                                     Click="OnAddScheduleClick"
                                     Style="{StaticResource SoftButtonStyle}"
@@ -209,20 +223,32 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
 
-                                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
                                                 <TextBlock Text="{Binding TimeLabel}"
                                                            FontFamily="Consolas"
                                                            FontSize="13"
                                                            Foreground="{ThemeResource WillowAccentBrush}"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding ProfileName}"
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding ProfileName}"
                                                            FontSize="12.5"
                                                            Foreground="{ThemeResource WillowTextBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="NoWrap"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Text="{Binding DaysLabel}"
+                                                <TextBlock Grid.Column="2"
+                                                           Text="{Binding DaysLabel}"
                                                            Style="{StaticResource CaptionStyle}"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" />
-                                            </StackPanel>
+                                            </Grid>
 
                                             <Button Grid.Column="1"
                                                     Content="Remove"

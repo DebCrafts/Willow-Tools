@@ -8,27 +8,44 @@ using WillowTools.Common.Services;
 
 namespace WillowTools.Core.Services;
 
-public class DisplayManager : IDisplayManager
+public class DisplayManager : IDisplayManager, IDisposable
 {
     private readonly List<DisplayMonitor> _monitors = new();
+    private IReadOnlyList<DisplayMonitor> _snapshot = Array.Empty<DisplayMonitor>();
     private readonly System.Threading.Timer? _monitorTimer;
+    private readonly object _monitorLock = new();
+    private readonly EventHandler _displaySettingsChangedHandler;
+    private int _lastMonitorSignature;
+    private bool _hasMonitorSnapshot;
+    private volatile bool _disposed;
 
     public event EventHandler<DisplayChangedEventArgs>? DisplayChanged;
 
     public DisplayManager()
     {
+        _displaySettingsChangedHandler = OnDisplaySettingsChanged;
         RefreshMonitors();
         
-        // Poll for display changes every 2 seconds
-        _monitorTimer = new System.Threading.Timer(_ => CheckForDisplayChanges(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        // Poll for display changes every 5 seconds (slower fallback)
+        _monitorTimer = new System.Threading.Timer(_ => CheckForDisplayChanges(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         
-        // Also listen for WM_DISPLAYCHANGE
-        SystemEvents.DisplaySettingsChanged += (_, _) => RefreshMonitors();
+        // Also listen for WM_DISPLAYCHANGE as primary trigger
+        SystemEvents.DisplaySettingsChanged += _displaySettingsChangedHandler;
     }
 
     public Task<IReadOnlyList<DisplayMonitor>> GetMonitorsAsync()
     {
-        return Task.FromResult<IReadOnlyList<DisplayMonitor>>(_monitors.AsReadOnly());
+        return Task.FromResult(Volatile.Read(ref _snapshot));
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RefreshMonitors();
     }
 
     public Task<VirtualScreenBounds> GetVirtualScreenBoundsAsync()
@@ -39,14 +56,52 @@ public class DisplayManager : IDisplayManager
 
     private void RefreshMonitors()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         var newMonitors = GetMonitorsFromScreenClass();
-        var oldMonitors = _monitors.ToList();
-        
-        _monitors.Clear();
-        _monitors.AddRange(newMonitors);
-        
-        // Detect changes
+        int newSignature = ComputeSignature(newMonitors);
+        List<DisplayMonitor>? oldMonitors;
+
+        lock (_monitorLock)
+        {
+            if (_hasMonitorSnapshot && newSignature == _lastMonitorSignature)
+            {
+                return; // No change
+            }
+
+            _hasMonitorSnapshot = true;
+            oldMonitors = _monitors.ToList();
+            _lastMonitorSignature = newSignature;
+            
+            _monitors.Clear();
+            _monitors.AddRange(newMonitors);
+            Volatile.Write(ref _snapshot, newMonitors.AsReadOnly());
+        }
+
+        // Detect changes outside the lock so handlers can query the manager safely.
         DetectChanges(oldMonitors, newMonitors);
+    }
+
+    private static int ComputeSignature(List<DisplayMonitor> monitors)
+    {
+        // Cheap signature: hash of count, bounds, primary, names
+        unchecked
+        {
+            int hash = monitors.Count;
+            foreach (var m in monitors)
+            {
+                hash = hash * 31 + m.DeviceName.GetHashCode();
+                hash = hash * 31 + m.X.GetHashCode();
+                hash = hash * 31 + m.Y.GetHashCode();
+                hash = hash * 31 + m.Width.GetHashCode();
+                hash = hash * 31 + m.Height.GetHashCode();
+                hash = hash * 31 + m.IsPrimary.GetHashCode();
+            }
+            return hash;
+        }
     }
 
     private List<DisplayMonitor> GetMonitorsFromScreenClass()
@@ -91,15 +146,45 @@ public class DisplayManager : IDisplayManager
 
     private void CheckForDisplayChanges()
     {
-        var currentMonitors = GetMonitorsFromScreenClass();
-        var oldMonitors = _monitors.ToList();
-        
-        if (MonitorsChanged(oldMonitors, currentMonitors))
+        if (_disposed)
         {
-            _monitors.Clear();
-            _monitors.AddRange(currentMonitors);
+            return;
+        }
+
+        var currentMonitors = GetMonitorsFromScreenClass();
+        int newSignature = ComputeSignature(currentMonitors);
+        List<DisplayMonitor>? oldMonitors = null;
+        
+        lock (_monitorLock)
+        {
+            if (!_hasMonitorSnapshot || newSignature != _lastMonitorSignature)
+            {
+                _hasMonitorSnapshot = true;
+                oldMonitors = _monitors.ToList();
+                _lastMonitorSignature = newSignature;
+                
+                _monitors.Clear();
+                _monitors.AddRange(currentMonitors);
+                Volatile.Write(ref _snapshot, currentMonitors.AsReadOnly());
+            }
+        }
+
+        if (oldMonitors != null)
+        {
             DetectChanges(oldMonitors, currentMonitors);
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _monitorTimer?.Dispose();
+        SystemEvents.DisplaySettingsChanged -= _displaySettingsChangedHandler;
     }
 
     private bool MonitorsChanged(List<DisplayMonitor> oldMonitors, List<DisplayMonitor> newMonitors)

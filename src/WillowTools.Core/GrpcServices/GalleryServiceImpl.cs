@@ -40,6 +40,6 @@ public class GalleryServiceImpl : GrpcCommon.GalleryService.GalleryServiceBase
     public override async Task<GrpcCommon.OperationResult> InstallItem(GrpcCommon.InstallGalleryItemRequest request, ServerCallContext context)
     {
         var result = await _gallery.InstallAsync(request.ItemId);
-        return new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message };
+        return result.ToGrpc();
     }
 }

@@ -14,6 +14,12 @@ public interface IPlaybackService
     /// pauses and the fullscreen/battery policy into account.
     /// </summary>
     bool IsPlaying(int monitorIndex);
+
+    /// <summary>
+    /// Reports how many animated live wallpapers are currently on screen so
+    /// policy evaluation and fallback polling only run while they are needed.
+    /// </summary>
+    void SetLiveWallpaperCount(int count);
     
     event EventHandler<PlaybackStateChangedEventArgs>? PlaybackStateChanged;
 }

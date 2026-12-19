@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using Svc = WillowTools.Common.Services;
@@ -16,9 +17,9 @@ public class DisplayServiceImpl : GrpcCommon.DisplayService.DisplayServiceBase
         _logger = logger;
     }
 
-    public override Task<GrpcCommon.DisplayList> GetScreens(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.DisplayList> GetScreens(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var monitors = _displayManager.GetMonitorsAsync().Result;
+        var monitors = await _displayManager.GetMonitorsAsync().ConfigureAwait(false);
         var response = new GrpcCommon.DisplayList();
         response.Monitors.AddRange(monitors.Select(m => new GrpcCommon.DisplayMonitor
         {
@@ -34,25 +35,27 @@ public class DisplayServiceImpl : GrpcCommon.DisplayService.DisplayServiceBase
             RefreshRate = m.RefreshRate,
             IsEnabled = m.IsEnabled
         }));
-        return Task.FromResult(response);
+        return response;
     }
 
-    public override Task<GrpcCommon.VirtualScreenBounds> GetVirtualScreenBounds(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.VirtualScreenBounds> GetVirtualScreenBounds(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var bounds = _displayManager.GetVirtualScreenBoundsAsync().Result;
-        return Task.FromResult(new GrpcCommon.VirtualScreenBounds
+        var bounds = await _displayManager.GetVirtualScreenBoundsAsync().ConfigureAwait(false);
+        return new GrpcCommon.VirtualScreenBounds
         {
             X = bounds.X,
             Y = bounds.Y,
             Width = bounds.Width,
             Height = bounds.Height
-        });
+        };
     }
 
     public override async Task SubscribeDisplayChanged(GrpcCommon.Empty request, IServerStreamWriter<GrpcCommon.DisplayChangedEvent> responseStream, ServerCallContext context)
     {
-        var tcs = new TaskCompletionSource<bool>();
-        
+        var cancellationToken = context.CancellationToken;
+        var channel = Channel.CreateUnbounded<GrpcCommon.DisplayChangedEvent>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
         EventHandler<Svc.DisplayChangedEventArgs> handler = (sender, args) =>
         {
             var evt = new GrpcCommon.DisplayChangedEvent
@@ -73,23 +76,20 @@ public class DisplayServiceImpl : GrpcCommon.DisplayService.DisplayServiceBase
                 },
                 ChangeType = (GrpcCommon.DisplayChangeType)args.ChangeType
             };
-            
-            _ = responseStream.WriteAsync(evt);
+
+            channel.Writer.TryWrite(evt);
         };
-        
+
         _displayManager.DisplayChanged += handler;
-        
+
         try
         {
-            await tcs.Task;
-        }
-        catch (OperationCanceledException)
-        {
-            // Client disconnected
+            await ServerStreamPump.PumpAsync(channel.Reader, responseStream, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _displayManager.DisplayChanged -= handler;
+            channel.Writer.TryComplete();
         }
     }
 }

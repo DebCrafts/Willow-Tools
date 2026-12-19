@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace WillowTools.Core.Widgets;
 
@@ -11,7 +12,23 @@ internal static class SystemMetrics
     private static ulong _lastIdle;
     private static ulong _lastKernel;
     private static ulong _lastUser;
-    private static bool _hasLast;
+    private static int _hasLast; // 0 or 1, used with Interlocked
+
+    // Cached DriveInfo for the system drive to avoid recreation every tick
+    private static readonly DriveInfo s_systemDrive;
+
+    static SystemMetrics()
+    {
+        try
+        {
+            var root = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+            s_systemDrive = new DriveInfo(root);
+        }
+        catch
+        {
+            s_systemDrive = null!;
+        }
+    }
 
     public static SystemMetricsSnapshot Capture()
     {
@@ -22,9 +39,11 @@ internal static class SystemMetrics
         double diskTotal = 0;
         try
         {
-            var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\");
-            diskFree = drive.AvailableFreeSpace / 1024.0 / 1024.0 / 1024.0;
-            diskTotal = drive.TotalSize / 1024.0 / 1024.0 / 1024.0;
+            if (s_systemDrive != null)
+            {
+                diskFree = s_systemDrive.AvailableFreeSpace / 1024.0 / 1024.0 / 1024.0;
+                diskTotal = s_systemDrive.TotalSize / 1024.0 / 1024.0 / 1024.0;
+            }
         }
         catch
         {
@@ -67,11 +86,16 @@ internal static class SystemMetrics
         var userValue = ToUInt64(user);
 
         var cpu = 0.0;
-        if (_hasLast)
+        if (Interlocked.CompareExchange(ref _hasLast, 1, 0) == 1)
         {
-            var idleDelta = idleValue - _lastIdle;
-            var kernelDelta = kernelValue - _lastKernel;
-            var userDelta = userValue - _lastUser;
+            // Use local copies to avoid race conditions between reads
+            var lastIdle = Volatile.Read(ref _lastIdle);
+            var lastKernel = Volatile.Read(ref _lastKernel);
+            var lastUser = Volatile.Read(ref _lastUser);
+
+            var idleDelta = idleValue - lastIdle;
+            var kernelDelta = kernelValue - lastKernel;
+            var userDelta = userValue - lastUser;
             var total = kernelDelta + userDelta;
             if (total > 0)
             {
@@ -79,10 +103,9 @@ internal static class SystemMetrics
             }
         }
 
-        _lastIdle = idleValue;
-        _lastKernel = kernelValue;
-        _lastUser = userValue;
-        _hasLast = true;
+        Volatile.Write(ref _lastIdle, idleValue);
+        Volatile.Write(ref _lastKernel, kernelValue);
+        Volatile.Write(ref _lastUser, userValue);
 
         var memory = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         var usedGb = 0.0;

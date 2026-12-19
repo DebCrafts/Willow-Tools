@@ -12,7 +12,7 @@ internal static class StartupRegistration
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "Willow Tools";
 
-    public static void Apply(bool enabled)
+    public static void Apply(bool enabled, bool openDashboard)
     {
         try
         {
@@ -31,13 +31,17 @@ internal static class StartupRegistration
 
             var ui = AppPaths.FindProjectExecutable("WillowTools.UI.WinUI", "WILLOWTOOLS_UI_PATH");
             var core = AppPaths.FindProjectExecutable("WillowTools.Core", "WILLOWTOOLS_CORE_PATH");
-            var target = ui ?? core;
+            var target = openDashboard ? ui ?? core : core ?? ui;
             if (string.IsNullOrWhiteSpace(target))
             {
                 return;
             }
 
-            key.SetValue(ValueName, $"\"{target}\" --background");
+            var arguments = openDashboard && string.Equals(target, ui, StringComparison.OrdinalIgnoreCase)
+                ? string.Empty
+                : " --background";
+
+            key.SetValue(ValueName, $"\"{target}\"{arguments}");
         }
         catch (Exception ex)
         {

@@ -17,9 +17,8 @@ namespace WillowTools.UI.WinUI.Pages;
 public sealed partial class TaskbarPage : Page
 {
     private readonly WillowClient _client = ((App)Application.Current).Client;
-    private readonly DispatcherTimer _opacityTimer;
+    private readonly Ui.Debouncer _opacityDebouncer;
     private bool _loading;
-    private bool _opacityDirty;
     private CommonTaskbarMode _mode = CommonTaskbarMode.None;
     private int _opacity = 100;
     private string _color = "#0B0F0C";
@@ -30,8 +29,32 @@ public sealed partial class TaskbarPage : Page
 
         ModeCombo.ItemsSource = Ui.ModeOptions;
 
-        _opacityTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
-        _opacityTimer.Tick += OnOpacityTimerTick;
+        _opacityDebouncer = new Ui.Debouncer(TimeSpan.FromMilliseconds(180));
+
+        SizeChanged += OnPageSizeChanged;
+        UpdateLayoutMode();
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateLayoutMode();
+    }
+
+    private void UpdateLayoutMode()
+    {
+        var stacked = ActualWidth < 900;
+        var mini = ActualWidth < 620;
+
+        Grid.SetRow(TaskbarLeftColumn, 0);
+        Grid.SetColumn(TaskbarLeftColumn, 0);
+        Grid.SetColumnSpan(TaskbarLeftColumn, stacked ? 2 : 1);
+        Grid.SetRow(TaskbarRightColumn, stacked ? 1 : 0);
+        Grid.SetColumn(TaskbarRightColumn, stacked ? 0 : 1);
+        Grid.SetColumnSpan(TaskbarRightColumn, stacked ? 2 : 1);
+
+        QuickTintsLabel.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
+        MatchWallpaperText.Text = mini ? "Match" : "Match wallpaper";
+        MatchWallpaperButton.Padding = mini ? new Thickness(10, 0, 10, 0) : new Thickness(12, 0, 12, 0);
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -65,7 +88,7 @@ public sealed partial class TaskbarPage : Page
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
-            ShowStatus(false, "Willow Core is offline", "Taskbar controls could not be loaded.");
+            Ui.ShowStatus(StatusBar, false, "Willow Core is offline", "Taskbar controls could not be loaded.");
         }
         finally
         {
@@ -84,18 +107,10 @@ public sealed partial class TaskbarPage : Page
         ModeDescription.Text = option.Description;
         UpdatePreview();
 
-        try
-        {
-            var result = await _client.SetTaskbarModeAsync(option.Value);
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not change the taskbar style", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not change the taskbar style",
+            () => _client.SetTaskbarModeAsync(option.Value));
     }
 
     private void OnOpacityChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
@@ -109,39 +124,20 @@ public sealed partial class TaskbarPage : Page
             return;
         }
 
-        _opacityDirty = true;
-        _opacityTimer.Stop();
-        _opacityTimer.Start();
-    }
-
-    private async void OnOpacityTimerTick(object? sender, object e)
-    {
-        _opacityTimer.Stop();
-        if (!_opacityDirty)
+        _opacityDebouncer.Start(() =>
         {
-            return;
-        }
-
-        _opacityDirty = false;
-        try
-        {
-            var result = await _client.SetTaskbarOpacityAsync(_opacity);
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not change opacity", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+            _ = Ui.RunCoreAsync(
+                StatusBar,
+                "Could not change opacity",
+                () => _client.SetTaskbarOpacityAsync(_opacity));
+        });
     }
 
     private async void OnApplyColorClick(object sender, RoutedEventArgs e)
     {
         if (!Ui.TryParseColor(ColorBox.Text, out _))
         {
-            ShowStatus(false, "That colour is not valid", "Use a hex value such as #0B0F0C or #1B3527.");
+            Ui.ShowStatus(StatusBar, false, "That colour is not valid", "Use a hex value such as #0B0F0C or #1B3527.");
             return;
         }
 
@@ -165,74 +161,59 @@ public sealed partial class TaskbarPage : Page
         window?.MinimizeForCapture();
         await Task.Delay(450);
 
-        OperationResult result;
-        try
-        {
-            result = await _client.MatchTaskbarColorAsync();
-        }
-        catch (Exception ex)
+        var ok = await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not match the wallpaper",
+            () => _client.MatchTaskbarColorAsync(),
+            null, null,
+            async () =>
+            {
+                window?.RestoreFromCapture();
+
+                try
+                {
+                    var state = await _client.GetTaskbarStateAsync();
+                    _loading = true;
+                    _mode = (CommonTaskbarMode)(int)state.Mode;
+                    _opacity = Math.Clamp(state.Opacity, 0, 100);
+                    _color = string.IsNullOrWhiteSpace(state.Color) ? _color : state.Color;
+                    ModeCombo.SelectedItem = Ui.ModeOptions.FirstOrDefault(o => o.Value == _mode) ?? Ui.ModeOptions[0];
+                    OpacitySlider.Value = _opacity;
+                    OpacityValueText.Text = $"{_opacity}%";
+                    ColorBox.Text = _color;
+                    UpdatePreview();
+                    _loading = false;
+
+                    Ui.ShowStatus(StatusBar, true, "Matched to your wallpaper", "Colour extracted from your wallpaper.");
+                }
+                catch (Exception ex)
+                {
+                    _loading = false;
+                    Ui.ShowStatus(StatusBar, false, "Matched, but could not refresh the controls", ex.Message);
+                }
+            });
+
+        if (!ok)
         {
             window?.RestoreFromCapture();
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-            return;
-        }
-
-        window?.RestoreFromCapture();
-
-        if (!result.Success)
-        {
-            ShowStatus(false, "Could not match the wallpaper", result.Message);
-            return;
-        }
-
-        try
-        {
-            var state = await _client.GetTaskbarStateAsync();
-            _loading = true;
-            _mode = (CommonTaskbarMode)(int)state.Mode;
-            _opacity = Math.Clamp(state.Opacity, 0, 100);
-            _color = string.IsNullOrWhiteSpace(state.Color) ? _color : state.Color;
-            ModeCombo.SelectedItem = Ui.ModeOptions.FirstOrDefault(o => o.Value == _mode) ?? Ui.ModeOptions[0];
-            OpacitySlider.Value = _opacity;
-            OpacityValueText.Text = $"{_opacity}%";
-            ColorBox.Text = _color;
-            UpdatePreview();
-            _loading = false;
-
-            ShowStatus(true, "Matched to your wallpaper", result.Message);
-        }
-        catch (Exception ex)
-        {
-            _loading = false;
-            ShowStatus(false, "Matched, but could not refresh the controls", ex.Message);
         }
     }
 
     private async Task ApplyColorAsync(string hex)
     {
-        try
-        {
-            var result = await _client.SetTaskbarColorAsync(hex);
-            if (result.Success)
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not change the tint",
+            () => _client.SetTaskbarColorAsync(hex),
+            "Tint updated",
+            $"The taskbar tint is now {hex.ToUpperInvariant()}.",
+            () =>
             {
                 _color = hex.StartsWith('#') ? hex : "#" + hex;
                 ColorBox.Text = _color;
                 UpdatePreview();
-
-                StatusBar.Severity = InfoBarSeverity.Success;
-                StatusBar.Title = "Tint updated";
-                StatusBar.Message = $"The taskbar tint is now {_color.ToUpperInvariant()}.";
-                StatusBar.IsOpen = true;
-            }
-            else
-            {
-                ShowStatus(false, "Could not change the tint", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+                return Task.CompletedTask;
+            });
     }
 
     private async void OnAutoHideToggled(object sender, RoutedEventArgs e)
@@ -242,18 +223,10 @@ public sealed partial class TaskbarPage : Page
             return;
         }
 
-        try
-        {
-            var result = await _client.SetTaskbarAutoHideAsync(AutoHideToggle.IsOn);
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not update auto-hide", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not update auto-hide",
+            () => _client.SetTaskbarAutoHideAsync(AutoHideToggle.IsOn));
     }
 
     private async void OnHideTaskbarToggled(object sender, RoutedEventArgs e)
@@ -264,32 +237,21 @@ public sealed partial class TaskbarPage : Page
         }
 
         var visible = !HideTaskbarToggle.IsOn;
-        try
-        {
-            var result = await _client.SetTaskbarVisibleAsync(visible);
-            if (result.Success)
+
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not change taskbar visibility",
+            () => _client.SetTaskbarVisibleAsync(visible),
+            visible ? null : "Taskbar hidden",
+            visible ? null : "Willow is still running. Use Restore taskbar now or the tray icon to bring it back.",
+            () =>
             {
-                if (!visible)
-                {
-                    ShowStatus(
-                        true,
-                        "Taskbar hidden",
-                        "Willow is still running. Use Restore taskbar now or the tray icon to bring it back.");
-                }
-                else
+                if (visible)
                 {
                     StatusBar.IsOpen = false;
                 }
-            }
-            else
-            {
-                ShowStatus(false, "Could not change taskbar visibility", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+                return Task.CompletedTask;
+            });
     }
 
     private async void OnRestoreClick(object sender, RoutedEventArgs e)
@@ -309,11 +271,11 @@ public sealed partial class TaskbarPage : Page
             OpacitySlider.Value = 100;
             UpdatePreview();
 
-            ShowStatus(true, "Taskbar restored", "The Windows taskbar is back to its native appearance.");
+            Ui.ShowStatus(StatusBar, true, "Taskbar restored", "The Windows taskbar is back to its native appearance.");
         }
         catch (Exception ex)
         {
-            ShowStatus(false, "Could not restore the taskbar", ex.Message);
+            Ui.ShowStatus(StatusBar, false, "Could not restore the taskbar", ex.Message);
         }
     }
 
@@ -338,13 +300,5 @@ public sealed partial class TaskbarPage : Page
         TaskbarPreview.Background = new SolidColorBrush(preview);
         TintSwatch.Background = new SolidColorBrush(color);
         PreviewModeLabel.Text = $"{Ui.FriendlyMode(_mode)} · {_opacity}%";
-    }
-
-    private void ShowStatus(bool success, string title, string message)
-    {
-        StatusBar.Severity = success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
-        StatusBar.Title = title;
-        StatusBar.Message = message;
-        StatusBar.IsOpen = true;
     }
 }

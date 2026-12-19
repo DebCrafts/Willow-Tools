@@ -4,6 +4,18 @@ using GrpcCommon = WillowTools.Grpc.Common;
 
 var command = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
 
+// Commands that don't require Core connection
+var noCoreCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
+    "help", "--help", "-h", "version", "--version", "-v"
+};
+
+if (noCoreCommands.Contains(command))
+{
+    PrintHelp();
+    return 0;
+}
+
 using var client = new WillowClient();
 if (!await client.EnsureCoreAsync())
 {
@@ -170,11 +182,20 @@ catch (Exception ex)
 
 static async Task PrintStatusAsync(WillowClient client)
 {
-    var displays = await client.GetDisplaysAsync();
-    var wallpapers = await client.GetWallpapersAsync();
-    var widgets = await client.GetWidgetsAsync();
-    var taskbar = await client.GetTaskbarStateAsync();
-    var settings = await client.GetSettingsAsync();
+    // Run independent status queries in parallel
+    var displaysTask = client.GetDisplaysAsync();
+    var wallpapersTask = client.GetWallpapersAsync();
+    var widgetsTask = client.GetWidgetsAsync();
+    var taskbarTask = client.GetTaskbarStateAsync();
+    var settingsTask = client.GetSettingsAsync();
+
+    await Task.WhenAll(displaysTask, wallpapersTask, widgetsTask, taskbarTask, settingsTask).ConfigureAwait(false);
+
+    var displays = displaysTask.Result;
+    var wallpapers = wallpapersTask.Result;
+    var widgets = widgetsTask.Result;
+    var taskbar = taskbarTask.Result;
+    var settings = settingsTask.Result;
 
     Console.WriteLine("Willow Tools");
     Console.WriteLine($"  Displays        : {displays.Count}");

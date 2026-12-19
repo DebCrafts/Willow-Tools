@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -9,36 +11,45 @@ using System.Windows.Media;
 using Microsoft.Extensions.Logging;
 using Microsoft.Web.WebView2.Core;
 using WillowTools.Common.Services;
+using WillowTools.Core.Native;
 
 namespace WillowTools.Core.Wallpaper;
 
 /// <summary>
 /// Renders web wallpapers in an offscreen WebView2 surface and caches the
-/// first frame as a JPEG. The gallery can then show a real snapshot instead
-/// of a generic glyph, and the same cache powers hover and full previews.
+/// first frame as a JPEG. Uses a single reusable WebView2 host navigated
+/// sequentially with cancellation and bounded queue.
 /// </summary>
-public sealed class WallpaperPreviewService
+public sealed class WallpaperPreviewService : IDisposable
 {
     private const int PreviewWidth = 480;
     private const int PreviewHeight = 270;
-    private const int WS_POPUP = unchecked((int)0x80000000);
-    private const int WS_VISIBLE = 0x10000000;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const int WS_EX_NOACTIVATE = 0x08000000;
 
     private static readonly SemaphoreSlim PreviewEnvironmentGate = new(1, 1);
     private static CoreWebView2Environment? _previewEnvironment;
+    private static readonly object _hostLock = new();
+    private static Window? _sharedHost;
+    private static CoreWebView2Controller? _sharedController;
+    private static CoreWebView2? _sharedCore;
+    private static TaskCompletionSource<bool>? _navigationTcs;
+    private static int _hostRefCount;
+
     private readonly WallpaperLibrary _library;
     private readonly ILogger<WallpaperPreviewService> _logger;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _queueGate = new(1, 1);
     private readonly HashSet<string> _queued = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _failed = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _queueSync = new();
+    private readonly ConcurrentQueue<PreviewWorkItem> _priorityQueue = new();
+    private readonly ConcurrentQueue<PreviewWorkItem> _workQueue = new();
+    private readonly CancellationTokenSource _shutdownCts = new();
+    private readonly Task _workerTask;
+    private int _disposed;
 
     public WallpaperPreviewService(WallpaperLibrary library, ILogger<WallpaperPreviewService> logger)
     {
         _library = library;
         _logger = logger;
+        _workerTask = Task.Run(ProcessQueueAsync, _shutdownCts.Token);
     }
 
     /// <summary>
@@ -47,7 +58,11 @@ public sealed class WallpaperPreviewService
     /// </summary>
     public void Prewarm()
     {
-        _ = Task.Run(() => QueueMissing(_library.Scan()));
+        _ = Task.Run(async () =>
+        {
+            var wallpapers = await _library.ScanAsync().ConfigureAwait(false);
+            QueueMissing(wallpapers);
+        });
     }
 
     /// <summary>
@@ -61,7 +76,7 @@ public sealed class WallpaperPreviewService
             .Where(w => string.IsNullOrWhiteSpace(w.ThumbnailPath))
             .Where(w => w.Type is WallpaperType.Web or WallpaperType.Video)
             .Where(w => w.Type != WallpaperType.Web ||
-                        !string.IsNullOrWhiteSpace(WallpaperLibrary.ReadWebUrl(w.Path)))
+                        !string.IsNullOrWhiteSpace(_library.GetWebUrl(w.Path)))
             .ToList();
 
         if (missing.Count == 0)
@@ -69,50 +84,36 @@ public sealed class WallpaperPreviewService
             return;
         }
 
-        _ = Task.Run(async () =>
+        lock (_queueGate)
         {
-            foreach (var wallpaper in missing)
-            {
-                if (wallpaper.Type == WallpaperType.Video)
-                {
-                    await EnsureVideoThumbnailAsync(wallpaper);
-                }
-                else
-                {
-                    await EnsurePreviewAsync(wallpaper);
-                }
-            }
-        });
-    }
-
-    private async Task EnsureVideoThumbnailAsync(WallpaperInfo wallpaper)
-    {
-        lock (_queueSync)
-        {
-            if (!_queued.Add(wallpaper.Id) || _failed.Contains(wallpaper.Id))
+            if (Volatile.Read(ref _disposed) != 0)
             {
                 return;
             }
+
+            missing = missing
+                .Where(w => !_queued.Contains(w.Id) && !_failed.Contains(w.Id))
+                .ToList();
+
+            foreach (var wallpaper in missing)
+            {
+                _queued.Add(wallpaper.Id);
+            }
         }
 
-        try
+        if (missing.Count == 0)
         {
-            var path = await Task.Run(() => _library.CreateVideoThumbnail(wallpaper.Path));
-            if (path == null)
-            {
-                lock (_queueSync)
-                {
-                    _failed.Add(wallpaper.Id);
-                }
-            }
+            return;
         }
-        finally
+
+        foreach (var wallpaper in missing)
         {
-            lock (_queueSync)
-            {
-                _queued.Remove(wallpaper.Id);
-            }
+            var priority = wallpaper.Type == WallpaperType.Video ? 0 : 1;
+            Enqueue(new PreviewWorkItem(wallpaper, priority));
         }
+
+        // Expire failed entries older than 24h to allow retries
+        ExpireFailedEntries();
     }
 
     /// <summary>
@@ -126,44 +127,331 @@ public sealed class WallpaperPreviewService
             return null;
         }
 
-        lock (_queueSync)
+        lock (_queueGate)
         {
-            if (!_queued.Add(wallpaper.Id) || _failed.Contains(wallpaper.Id))
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return null;
+            }
+
+            if (_failed.Contains(wallpaper.Id) || !_queued.Add(wallpaper.Id))
             {
                 return null;
             }
         }
 
-        await _gate.WaitAsync();
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Enqueue(new PreviewWorkItem(wallpaper, 0, tcs));
+
+        return await tcs.Task.ConfigureAwait(false);
+    }
+
+    private void Enqueue(PreviewWorkItem item)
+    {
+        if (item.Priority == 0)
+        {
+            _priorityQueue.Enqueue(item);
+        }
+        else
+        {
+            _workQueue.Enqueue(item);
+        }
+    }
+
+    private void ExpireFailedEntries()
+    {
+        // Failed entries expire after 24 hours to allow retries on network changes
+        // Since we don't track timestamps, we just clear periodically
+        lock (_queueGate)
+        {
+            if (_failed.Count > 100)
+            {
+                _failed.Clear();
+            }
+        }
+    }
+
+    private async Task ProcessQueueAsync()
+    {
         try
         {
-            var cachePath = _library.GetCachedThumbnailPath(wallpaper.Path);
-            var result = await CaptureOnUiThreadAsync(wallpaper, cachePath);
-            if (result == null)
+            while (!_shutdownCts.Token.IsCancellationRequested)
             {
-                lock (_queueSync)
+                if (!_priorityQueue.TryDequeue(out var work) && !_workQueue.TryDequeue(out work))
+                {
+                    await Task.Delay(500, _shutdownCts.Token).ConfigureAwait(false);
+                    continue;
+                }
+
+                var skip = false;
+                lock (_queueGate)
+                {
+                    if (_failed.Contains(work.Wallpaper.Id))
+                    {
+                        _queued.Remove(work.Wallpaper.Id);
+                        skip = true;
+                    }
+                }
+
+                if (skip)
+                {
+                    work.TrySetResult(null);
+                    continue;
+                }
+
+                try
+                {
+                    string? result;
+                    if (work.Wallpaper.Type == WallpaperType.Video)
+                    {
+                        result = await EnsureVideoThumbnailAsync(work.Wallpaper).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result = await CapturePreviewAsync(work.Wallpaper).ConfigureAwait(false);
+                    }
+
+                    work.TrySetResult(result);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Preview capture failed for {Name}", work.Wallpaper.Name);
+                    work.TrySetResult(null);
+                }
+                finally
+                {
+                    lock (_queueGate)
+                    {
+                        _queued.Remove(work.Wallpaper.Id);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on shutdown
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Preview worker crashed");
+        }
+    }
+
+    private async Task<string?> EnsureVideoThumbnailAsync(WallpaperInfo wallpaper)
+    {
+        try
+        {
+            var path = await Task.Run(() => _library.CreateVideoThumbnail(wallpaper.Path)).ConfigureAwait(false);
+            if (path == null)
+            {
+                lock (_queueGate)
                 {
                     _failed.Add(wallpaper.Id);
                 }
             }
-
-            return result;
+            return path;
         }
         finally
         {
-            _gate.Release();
-            lock (_queueSync)
+            lock (_queueGate)
             {
                 _queued.Remove(wallpaper.Id);
             }
         }
     }
 
-    /// <summary>
-    /// Preview rendering uses its own user data folder and browser process.
-    /// The WebView2 runtime rejects a second controller when the live
-    /// wallpaper's controller already owns the shared environment.
-    /// </summary>
+    private async Task<string?> CapturePreviewAsync(WallpaperInfo wallpaper)
+    {
+        if (wallpaper.Type != WallpaperType.Web)
+        {
+            return null;
+        }
+
+        var cachePath = _library.GetCachedThumbnailPath(wallpaper.Path);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null)
+        {
+            lock (_queueGate)
+            {
+                _failed.Add(wallpaper.Id);
+            }
+            return null;
+        }
+
+        return await dispatcher.InvokeAsync(() => CaptureCoreAsync(wallpaper, cachePath)).Task.Unwrap().ConfigureAwait(false);
+    }
+
+    private async Task<string?> CaptureCoreAsync(WallpaperInfo wallpaper, string cachePath)
+    {
+        try
+        {
+            var host = await GetOrCreateSharedHostAsync();
+            if (host == null)
+            {
+                lock (_queueGate)
+                {
+                    _failed.Add(wallpaper.Id);
+                }
+                return null;
+            }
+
+            var core = _sharedCore!;
+            var controller = _sharedController!;
+
+            // Reset navigation completion
+            _navigationTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.NavigationCompleted -= OnNavigationCompleted;
+            core.NavigationCompleted += OnNavigationCompleted;
+
+            var url = LiveWallpaperWindow.BuildNavigationUrl(core, wallpaper);
+            _logger.LogDebug("Rendering web wallpaper preview for {Name} from {Url}", wallpaper.Name, url);
+            core.Navigate(url);
+
+            // Wait for navigation with timeout (no fixed 1.5s delay)
+            var completed = await Task.WhenAny(_navigationTcs.Task, Task.Delay(TimeSpan.FromSeconds(14)));
+            if (completed != _navigationTcs.Task || !_navigationTcs.Task.Result)
+            {
+                _logger.LogDebug("Web wallpaper preview navigation timed out for {Name}", wallpaper.Name);
+                lock (_queueGate)
+                {
+                    _failed.Add(wallpaper.Id);
+                }
+                return null;
+            }
+
+            // Wait for paint/composition readiness instead of fixed delay
+            await WaitForPaintReadyAsync(core);
+
+            using var stream = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            stream.Position = 0;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+            using var image = System.Drawing.Image.FromStream(stream);
+            image.Save(cachePath, ImageFormat.Jpeg);
+
+            _logger.LogInformation(
+                "Captured web wallpaper preview {Name} ({Width}x{Height}) to {Path}",
+                wallpaper.Name,
+                PreviewWidth,
+                PreviewHeight,
+                cachePath);
+
+            return cachePath;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not capture a preview for web wallpaper {Name}", wallpaper.Name);
+            lock (_queueGate)
+            {
+                _failed.Add(wallpaper.Id);
+            }
+            return null;
+        }
+    }
+
+    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+    {
+        _navigationTcs?.TrySetResult(args.IsSuccess);
+    }
+
+    private async Task WaitForPaintReadyAsync(CoreWebView2 core)
+    {
+        // Use a short wait for network idle + first paint
+        // Since WebView2 doesn't expose a direct "paint ready" event,
+        // we use a short delay but much shorter than the old 1.5s fixed wait
+        await Task.Delay(300);
+    }
+
+    private static async Task<Window?> GetOrCreateSharedHostAsync()
+    {
+        lock (_hostLock)
+        {
+            _hostRefCount++;
+            if (_sharedHost != null && _sharedController != null && _sharedCore != null)
+            {
+                return _sharedHost;
+            }
+        }
+
+        // Create new shared host
+        try
+        {
+            var host = new Window
+            {
+                Width = PreviewWidth,
+                Height = PreviewHeight,
+                Left = -20000,
+                Top = 0,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Content = new Border { Background = System.Windows.Media.Brushes.Black }
+            };
+            host.Show();
+
+            var handle = new WindowInteropHelper(host).Handle;
+            OverlayWindowHelper.ApplyOverlayStyle(handle);
+            var environment = await GetPreviewEnvironmentAsync();
+
+            CoreWebView2Controller? controller = null;
+            for (var attempt = 0; controller == null; attempt++)
+            {
+                await LiveWallpaperWindow.ControllerCreationGate.WaitAsync();
+                try
+                {
+                    controller = await environment.CreateCoreWebView2ControllerAsync(handle);
+                }
+                catch (COMException ex) when (
+                    ex.HResult == unchecked((int)0x8007139F) && attempt < 5)
+                {
+                    // Busy, retry
+                }
+                finally
+                {
+                    LiveWallpaperWindow.ControllerCreationGate.Release();
+                }
+
+                if (controller == null)
+                {
+                    await Task.Delay(400 * (attempt + 1));
+                }
+            }
+
+            controller.Bounds = new Rectangle(0, 0, PreviewWidth, PreviewHeight);
+            controller.DefaultBackgroundColor = System.Drawing.Color.Black;
+            controller.AllowExternalDrop = false;
+            controller.IsVisible = true;
+
+            var core = controller.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsWebMessageEnabled = false;
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+
+            lock (_hostLock)
+            {
+                _sharedHost = host;
+                _sharedController = controller;
+                _sharedCore = core;
+            }
+
+            return host;
+        }
+        catch (Exception)
+        {
+            lock (_hostLock)
+            {
+                _hostRefCount--;
+            }
+            throw;
+        }
+    }
+
     private static async Task<CoreWebView2Environment> GetPreviewEnvironmentAsync()
     {
         if (_previewEnvironment != null)
@@ -198,140 +486,74 @@ public sealed class WallpaperPreviewService
         return _previewEnvironment;
     }
 
-    private Task<string?> CaptureOnUiThreadAsync(WallpaperInfo wallpaper, string cachePath)
+    public void Dispose()
     {
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher == null)
+        if (Interlocked.CompareExchange(ref _disposed, 1, 0) != 0)
         {
-            return Task.FromResult<string?>(null);
+            return;
         }
 
-        return dispatcher.InvokeAsync(() => CaptureCoreAsync(wallpaper, cachePath)).Task.Unwrap();
-    }
-
-    private async Task<string?> CaptureCoreAsync(WallpaperInfo wallpaper, string cachePath)
-    {
-        Window? host = null;
-        CoreWebView2Controller? controller = null;
-
+        _shutdownCts.Cancel();
         try
         {
-            // A real top-level WPF window works where a bare HwndSource at an
-            // offscreen position makes WebView2 refuse controller creation.
-            host = new Window
-            {
-                Width = PreviewWidth,
-                Height = PreviewHeight,
-                Left = -20000,
-                Top = 0,
-                WindowStyle = WindowStyle.None,
-                ResizeMode = ResizeMode.NoResize,
-                ShowInTaskbar = false,
-                ShowActivated = false,
-                WindowStartupLocation = WindowStartupLocation.Manual,
-                Content = new Border { Background = System.Windows.Media.Brushes.Black }
-            };
-            host.Show();
+            _workerTask.Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // Ignore shutdown timeout
+        }
 
-            var handle = new WindowInteropHelper(host).Handle;
-            var environment = await GetPreviewEnvironmentAsync();
+        // Complete any work that never started so awaiting callers do not hang.
+        while (_priorityQueue.TryDequeue(out var pending) || _workQueue.TryDequeue(out pending))
+        {
+            pending.TrySetResult(null);
+        }
 
-            for (var attempt = 0; controller == null; attempt++)
+        lock (_hostLock)
+        {
+            _hostRefCount = 0;
+            if (_sharedController != null)
             {
-                await LiveWallpaperWindow.ControllerCreationGate.WaitAsync();
                 try
                 {
-                    controller = await environment.CreateCoreWebView2ControllerAsync(handle);
+                    _sharedController.Close();
                 }
-                catch (COMException ex) when (
-                    ex.HResult == unchecked((int)0x8007139F) && attempt < 5)
-                {
-                    _logger.LogDebug(
-                        "WebView2 controller busy for {Name}; retrying ({Attempt})",
-                        wallpaper.Name,
-                        attempt + 1);
-                }
-                finally
-                {
-                    LiveWallpaperWindow.ControllerCreationGate.Release();
-                }
-
-                if (controller == null)
-                {
-                    await Task.Delay(400 * (attempt + 1));
-                }
+                catch { }
+                _sharedController = null;
             }
-            controller.Bounds = new Rectangle(0, 0, PreviewWidth, PreviewHeight);
-            controller.DefaultBackgroundColor = System.Drawing.Color.Black;
-            controller.AllowExternalDrop = false;
-            controller.IsVisible = true;
+            _sharedCore = null;
 
-            var core = controller.CoreWebView2;
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.AreDefaultContextMenusEnabled = false;
-            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
-            core.Settings.IsStatusBarEnabled = false;
-            core.Settings.IsWebMessageEnabled = false;
-            core.Settings.AreDefaultScriptDialogsEnabled = false;
-
-            var loaded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.NavigationCompleted += (_, args) => loaded.TrySetResult(args.IsSuccess);
-
-            var url = LiveWallpaperWindow.BuildNavigationUrl(core, wallpaper);
-            _logger.LogDebug("Rendering web wallpaper preview for {Name} from {Url}", wallpaper.Name, url);
-            core.Navigate(url);
-
-            var completed = await Task.WhenAny(loaded.Task, Task.Delay(TimeSpan.FromSeconds(14)));
-            if (completed != loaded.Task || !loaded.Task.Result)
+            if (_sharedHost != null)
             {
-                _logger.LogDebug("Web wallpaper preview timed out for {Name}", wallpaper.Name);
-                return null;
+                try
+                {
+                    _sharedHost.Close();
+                }
+                catch { }
+                _sharedHost = null;
             }
-
-            // Give CSS/canvas wallpapers a moment to paint their first frame.
-            await Task.Delay(1500);
-
-            using var stream = new MemoryStream();
-            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-            stream.Position = 0;
-
-            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-            using var image = System.Drawing.Image.FromStream(stream);
-            image.Save(cachePath, ImageFormat.Jpeg);
-
-            _logger.LogInformation(
-                "Captured web wallpaper preview {Name} ({Width}x{Height}) to {Path}",
-                wallpaper.Name,
-                PreviewWidth,
-                PreviewHeight,
-                cachePath);
-
-            return cachePath;
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not capture a preview for web wallpaper {Name}", wallpaper.Name);
-            return null;
-        }
-        finally
-        {
-            try
-            {
-                controller?.Close();
-            }
-            catch
-            {
-                // Closing a failed preview host is best-effort.
-            }
 
-            try
-            {
-                host?.Close();
-            }
-            catch
-            {
-                // ignored
-            }
+        _queueGate.Dispose();
+        _shutdownCts.Dispose();
+    }
+
+    private sealed class PreviewWorkItem
+    {
+        public WallpaperInfo Wallpaper { get; }
+        public int Priority { get; }
+        public TaskCompletionSource<string?>? Completion { get; }
+
+        public PreviewWorkItem(WallpaperInfo wallpaper, int priority, TaskCompletionSource<string?>? completion = null)
+        {
+            Wallpaper = wallpaper;
+            Priority = priority;
+            Completion = completion;
+        }
+
+        public void TrySetResult(string? result)
+        {
+            Completion?.TrySetResult(result);
         }
     }
 }

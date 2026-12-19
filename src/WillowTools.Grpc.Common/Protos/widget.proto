@@ -43,6 +43,10 @@ message UnloadWidgetRequest {
   string widget_id = 1;
 }
 
+message DeleteWidgetRequest {
+  string widget_id = 1;
+}
+
 message SetWidgetLockedRequest {
   string widget_id = 1;
   bool locked = 2;
@@ -77,6 +81,7 @@ service WidgetService {
   rpc GetWidgets(Empty) returns (WidgetList);
   rpc LoadWidget(LoadWidgetRequest) returns (OperationResult);
   rpc UnloadWidget(UnloadWidgetRequest) returns (OperationResult);
+  rpc DeleteWidget(DeleteWidgetRequest) returns (OperationResult);
   rpc UpdateWidgetConfig(UpdateWidgetConfigRequest) returns (OperationResult);
   rpc SetWidgetLocked(SetWidgetLockedRequest) returns (OperationResult);
   rpc SubscribeWidgetUpdates(Empty) returns (stream WidgetUpdateEvent);

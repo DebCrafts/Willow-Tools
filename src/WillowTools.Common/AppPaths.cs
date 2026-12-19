@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace WillowTools.Common;
@@ -15,6 +16,9 @@ public static class AppPaths
 
     public static string Logs { get; } = Path.Combine(AppData, "Logs");
 
+    // Memoization cache for executable discovery
+    private static readonly ConcurrentDictionary<(string, string?), string?> s_executableCache = new();
+
     /// <summary>
     /// Finds an executable produced by one of the sister projects. When the app
     /// is installed both exes sit next to each other; during development we walk
@@ -22,11 +26,18 @@ public static class AppPaths
     /// </summary>
     public static string? FindProjectExecutable(string assemblyName, string? explicitPathEnvironmentVariable = null)
     {
+        var cacheKey = (assemblyName, explicitPathEnvironmentVariable);
+        if (s_executableCache.TryGetValue(cacheKey, out var cached))
+        {
+            return cached;
+        }
+
         var environmentPath = explicitPathEnvironmentVariable == null
             ? null
             : Environment.GetEnvironmentVariable(explicitPathEnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(environmentPath) && File.Exists(environmentPath))
         {
+            s_executableCache[cacheKey] = environmentPath;
             return environmentPath;
         }
 
@@ -37,6 +48,7 @@ public static class AppPaths
         var local = Path.Combine(AppContext.BaseDirectory, fileName);
         if (File.Exists(local))
         {
+            s_executableCache[cacheKey] = local;
             return local;
         }
 
@@ -48,11 +60,21 @@ public static class AppPaths
                 var projectBin = Path.Combine(directory.FullName, "src", assemblyName, "bin");
                 if (Directory.Exists(projectBin))
                 {
-                    var match = Directory.EnumerateFiles(projectBin, fileName, SearchOption.AllDirectories)
-                        .OrderByDescending(File.GetLastWriteTimeUtc)
-                        .FirstOrDefault();
+                    // Stream enumeration tracking max LastWriteTimeUtc without full sort
+                    string? match = null;
+                    DateTime latestWrite = DateTime.MinValue;
+                    foreach (var file in Directory.EnumerateFiles(projectBin, fileName, SearchOption.AllDirectories))
+                    {
+                        var writeTime = File.GetLastWriteTimeUtc(file);
+                        if (writeTime > latestWrite)
+                        {
+                            latestWrite = writeTime;
+                            match = file;
+                        }
+                    }
                     if (match != null)
                     {
+                        s_executableCache[cacheKey] = match;
                         return match;
                     }
                 }
@@ -60,6 +82,7 @@ public static class AppPaths
                 var direct = Path.Combine(directory.FullName, fileName);
                 if (File.Exists(direct))
                 {
+                    s_executableCache[cacheKey] = direct;
                     return direct;
                 }
             }
@@ -69,6 +92,7 @@ public static class AppPaths
             // Executable discovery is best-effort.
         }
 
+        s_executableCache[cacheKey] = null;
         return null;
     }
 

@@ -1,27 +1,36 @@
 using System.Collections.Concurrent;
-using System.Text;
 using System.Windows.Forms;
 using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
 using WillowTools.Common.Services;
 using WillowTools.Core.Native;
 
 namespace WillowTools.Core.Services;
 
 /// <summary>
-/// Tracks live-wallpaper playback per monitor. Besides explicit pause/resume
-/// requests, it applies the user's fullscreen and battery policies once a
-/// second so videos and web wallpapers stop consuming resources whenever they
-/// are hidden behind a game or presentation.
+/// Tracks live-wallpaper playback per monitor. Explicit pause/resume requests
+/// are recorded as manual overrides; the user's fullscreen and battery policies
+/// are re-evaluated when the foreground window, power state, display layout or
+/// settings change, with a slow fallback timer only while animated wallpapers
+/// are actually on screen.
 /// </summary>
 public sealed class PlaybackService : IPlaybackService, IDisposable
 {
+    private static readonly TimeSpan FallbackInterval = TimeSpan.FromSeconds(5);
+
     private readonly ISettingsService _settingsService;
     private readonly ILogger<PlaybackService> _logger;
     private readonly ConcurrentDictionary<int, bool> _playbackStates = new();
     private readonly ConcurrentDictionary<int, bool> _manualOverrides = new();
-    private readonly System.Threading.Timer _policyTimer;
+    private readonly System.Threading.Timer _fallbackTimer;
+    private readonly object _timerSync = new();
+    private readonly NativeMethods.WinEventDelegate _foregroundHookProc;
+    private IntPtr _foregroundHook;
+    private int _liveWallpaperCount;
     private int _evaluating;
-    private bool _disposed;
+    private int _evaluationPending;
+    private bool _fallbackTimerEnabled;
+    private volatile bool _disposed;
 
     public PlaybackService(ISettingsService settingsService, ILogger<PlaybackService> logger)
     {
@@ -29,11 +38,33 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         _logger = logger;
 
         _settingsService.SettingsChanged += OnSettingsChanged;
-        _policyTimer = new System.Threading.Timer(
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
+        _foregroundHookProc = OnForegroundWindowChanged;
+        try
+        {
+            _foregroundHook = NativeMethods.SetWinEventHook(
+                NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                IntPtr.Zero,
+                _foregroundHookProc,
+                0,
+                0,
+                NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not subscribe to foreground window changes");
+        }
+
+        _fallbackTimer = new System.Threading.Timer(
             _ => Evaluate(),
             null,
-            TimeSpan.FromMilliseconds(600),
-            TimeSpan.FromSeconds(1));
+            Timeout.InfiniteTimeSpan,
+            Timeout.InfiniteTimeSpan);
+        UpdateFallbackTimer();
+        Evaluate(force: true);
     }
 
     public event EventHandler<PlaybackStateChangedEventArgs>? PlaybackStateChanged;
@@ -53,7 +84,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     public Task<OperationResult> ResumeAllAsync()
     {
         _manualOverrides.Clear();
-        Evaluate();
+        Evaluate(force: true);
         return Task.FromResult(OperationResult.Ok("All playback resumed"));
     }
 
@@ -67,7 +98,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     public Task<OperationResult> ResumeMonitorAsync(int monitorIndex)
     {
         _manualOverrides.TryRemove(monitorIndex, out _);
-        Evaluate();
+        Evaluate(force: true);
         return Task.FromResult(OperationResult.Ok($"Playback resumed on monitor {monitorIndex}"));
     }
 
@@ -85,6 +116,25 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         SetState(monitorIndex, isPlaying, isPlaying ? "requested" : "requested pause");
     }
 
+    /// <summary>
+    /// Reports how many animated wallpapers are live. Policy probes and the
+    /// fallback timer stay idle while no live wallpapers are on screen.
+    /// </summary>
+    public void SetLiveWallpaperCount(int count)
+    {
+        if (count < 0)
+        {
+            count = 0;
+        }
+
+        var previous = Interlocked.Exchange(ref _liveWallpaperCount, count);
+        UpdateFallbackTimer();
+        if (count > 0 && previous <= 0)
+        {
+            Evaluate();
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -92,29 +142,133 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             return;
         }
 
-        _disposed = true;
+        lock (_timerSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _fallbackTimer.Dispose();
+        }
+
         _settingsService.SettingsChanged -= OnSettingsChanged;
-        _policyTimer.Dispose();
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+
+        if (_foregroundHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_foregroundHook);
+            _foregroundHook = IntPtr.Zero;
+        }
+
+        GC.SuppressFinalize(this);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
     {
         if (e.Section is "All" or "Performance")
         {
+            UpdateFallbackTimer();
             Evaluate();
         }
     }
 
-    private void Evaluate()
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        if (_disposed || Interlocked.Exchange(ref _evaluating, 1) == 1)
+        Evaluate();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Evaluate();
+    }
+
+    private void OnForegroundWindowChanged(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND)
+        {
+            Evaluate();
+        }
+    }
+
+    private void UpdateFallbackTimer()
+    {
+        lock (_timerSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var settings = _settingsService.CurrentSettings;
+            var shouldRun = Volatile.Read(ref _liveWallpaperCount) > 0 &&
+                            (settings.PauseOnFullscreen || settings.PauseOnBattery);
+            if (shouldRun == _fallbackTimerEnabled)
+            {
+                return;
+            }
+
+            _fallbackTimerEnabled = shouldRun;
+            _fallbackTimer.Change(
+                shouldRun ? FallbackInterval : Timeout.InfiniteTimeSpan,
+                shouldRun ? FallbackInterval : Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    /// <summary>
+    /// Coalesces overlapping policy triggers so an event that arrives while an
+    /// evaluation is in flight is never lost.
+    /// </summary>
+    private void Evaluate(bool force = false)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!force && Volatile.Read(ref _liveWallpaperCount) <= 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _evaluationPending, 1);
+        if (Interlocked.CompareExchange(ref _evaluating, 1, 0) != 0)
         {
             return;
         }
 
         try
         {
-            var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+            while (!_disposed && Interlocked.Exchange(ref _evaluationPending, 0) == 1)
+            {
+                EvaluateCore();
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _evaluating, 0);
+        }
+
+        if (!_disposed && Volatile.Read(ref _evaluationPending) == 1)
+        {
+            Evaluate(force: true);
+        }
+    }
+
+    private void EvaluateCore()
+    {
+        try
+        {
+            var settings = _settingsService.CurrentSettings;
             var fullscreen = settings.PauseOnFullscreen && IsFullscreenAppForeground();
             var onBattery = settings.PauseOnBattery && NativeMethods.IsOnBattery();
 
@@ -147,10 +301,6 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not evaluate the live wallpaper playback policy");
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _evaluating, 0);
         }
     }
 
@@ -195,10 +345,8 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             return false;
         }
 
-        var className = new StringBuilder(96);
-        NativeMethods.GetClassName(window, className, className.Capacity);
-        var classNameStr = className.ToString();
-        if (classNameStr is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow")
+        var className = NativeMethods.GetClassName(window);
+        if (className is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow")
         {
             return false;
         }
@@ -249,19 +397,11 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         // 2. It covers 98%+ of the screen
         // 3. It's aligned to the screen edges
         // 4. It's either a popup window OR covers 100% exactly (for WPF fullscreen)
-        var isFullscreen = !hasDisqualifyingChrome &&
-                           horizontalCoverage >= coverageThreshold &&
-                           verticalCoverage >= coverageThreshold &&
-                           horizontalAlignment &&
-                           verticalAlignment &&
-                           (isPopup || (horizontalCoverage >= 1.0 && verticalCoverage >= 1.0));
-
-        _logger.LogDebug("IsFullscreenAppForeground: window=0x{Window:X}, class={Class}, style=0x{Style:X8}, isPopup={IsPopup}, hasDisqualifyingChrome={HasChrome}, rect=({Left},{Top})-({Right},{Bottom}), bounds=({BoundsLeft},{BoundsTop})-({BoundsRight},{BoundsBottom}), hCov={HCov:P1}, vCov={VCov:P1}, hAlign={HAlign}, vAlign={VAlign}, result={Result}",
-            window, classNameStr, style, isPopup, hasDisqualifyingChrome,
-            rect.Left, rect.Top, rect.Right, rect.Bottom,
-            bounds.Left, bounds.Top, bounds.Right, bounds.Bottom,
-            horizontalCoverage, verticalCoverage, horizontalAlignment, verticalAlignment, isFullscreen);
-
-        return isFullscreen;
+        return !hasDisqualifyingChrome &&
+               horizontalCoverage >= coverageThreshold &&
+               verticalCoverage >= coverageThreshold &&
+               horizontalAlignment &&
+               verticalAlignment &&
+               (isPopup || (horizontalCoverage >= 1.0 && verticalCoverage >= 1.0));
     }
 }

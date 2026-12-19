@@ -1,8 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -10,7 +9,6 @@ using Microsoft.UI.Xaml.Navigation;
 using WillowTools.Common;
 using WillowTools.Grpc.Client;
 using Windows.Storage.Pickers;
-using WinRT.Interop;
 using GrpcCommon = WillowTools.Grpc.Common;
 
 namespace WillowTools.UI.WinUI.Pages;
@@ -26,6 +24,20 @@ public sealed partial class SettingsPage : Page
     {
         InitializeComponent();
         AboutVersionText.Text = $"Version {typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0"} preview · Core + WinUI dashboard";
+
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
+        UpdateResponsiveLayout();
+    }
+
+    private void UpdateResponsiveLayout()
+    {
+        var stacked = ActualWidth < 660;
+
+        MaintenanceActions.Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal;
+        foreach (var button in MaintenanceActions.Children.OfType<Button>())
+        {
+            button.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        }
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -42,7 +54,8 @@ public sealed partial class SettingsPage : Page
             _settings = await _client.GetSettingsAsync();
 
             StartWithWindowsToggle.IsOn = _settings.StartWithWindows;
-            CheckUpdatesToggle.IsOn = _settings.CheckUpdates;
+            OpenDashboardToggle.IsOn = !_settings.StartMinimized;
+            OpenDashboardToggle.IsEnabled = _settings.StartWithWindows;
             PauseFullscreenToggle.IsOn = _settings.PauseOnFullscreen;
             PauseBatteryToggle.IsOn = _settings.PauseOnBattery;
 
@@ -65,7 +78,7 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
-            ShowStatus(false, "Willow Core is offline", "Settings could not be loaded.");
+            Ui.ShowStatus(StatusBar, false, "Willow Core is offline", "Settings could not be loaded.");
         }
         finally
         {
@@ -80,18 +93,7 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        try
-        {
-            var result = await _client.UpdateSettingsAsync(_settings);
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not save settings", result.Message);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
-        }
+        await Ui.RunCoreAsync(StatusBar, "Could not save settings", () => _client.UpdateSettingsAsync(_settings));
     }
 
     private async void OnStartWithWindowsToggled(object sender, RoutedEventArgs e)
@@ -102,17 +104,18 @@ public sealed partial class SettingsPage : Page
         }
 
         _settings.StartWithWindows = StartWithWindowsToggle.IsOn;
+        OpenDashboardToggle.IsEnabled = StartWithWindowsToggle.IsOn;
         await SaveAsync();
     }
 
-    private async void OnCheckUpdatesToggled(object sender, RoutedEventArgs e)
+    private async void OnOpenDashboardToggled(object sender, RoutedEventArgs e)
     {
         if (_loading || _settings == null)
         {
             return;
         }
 
-        _settings.CheckUpdates = CheckUpdatesToggle.IsOn;
+        _settings.StartMinimized = !OpenDashboardToggle.IsOn;
         await SaveAsync();
     }
 
@@ -171,15 +174,11 @@ public sealed partial class SettingsPage : Page
     {
         try
         {
-            var picker = new FileSavePicker
-            {
-                SuggestedFileName = "willow-settings",
-                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-            };
-            picker.FileTypeChoices.Add("JSON settings", new List<string> { ".json" });
-
-            InitializePicker(picker);
-            var file = await picker.PickSaveFileAsync();
+            var file = await Ui.PickSaveFileAsync(
+                "willow-settings",
+                "JSON settings",
+                PickerLocationId.DocumentsLibrary,
+                ".json");
             if (file == null)
             {
                 return;
@@ -187,11 +186,11 @@ public sealed partial class SettingsPage : Page
 
             var json = await _client.ExportSettingsAsync();
             await File.WriteAllTextAsync(file.Path, json);
-            ShowStatus(true, "Settings exported", $"Saved to {file.Path}");
+            Ui.ShowStatus(StatusBar, true, "Settings exported", $"Saved to {file.Path}");
         }
         catch (Exception ex)
         {
-            ShowStatus(false, "Could not export settings", ex.Message);
+            Ui.ShowStatus(StatusBar, false, "Could not export settings", ex.Message);
         }
     }
 
@@ -199,69 +198,47 @@ public sealed partial class SettingsPage : Page
     {
         try
         {
-            var picker = new FileOpenPicker
-            {
-                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
-            };
-            picker.FileTypeFilter.Add(".json");
-
-            InitializePicker(picker);
-            var file = await picker.PickSingleFileAsync();
+            var file = await Ui.PickFileAsync(PickerLocationId.DocumentsLibrary, ".json");
             if (file == null)
             {
                 return;
             }
 
             var json = await File.ReadAllTextAsync(file.Path);
-            var result = await _client.ImportSettingsAsync(json);
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not import settings", result.Message);
-                return;
-            }
 
-            await LoadAsync();
-            ShowStatus(true, "Settings imported", "Your preferences have been applied.");
+            await Ui.RunCoreAsync(
+                StatusBar,
+                "Could not import settings",
+                () => _client.ImportSettingsAsync(json),
+                "Settings imported",
+                "Your preferences have been applied.",
+                LoadAsync);
         }
         catch (Exception ex)
         {
-            ShowStatus(false, "Could not import settings", ex.Message);
+            Ui.ShowStatus(StatusBar, false, "Could not import settings", ex.Message);
         }
     }
 
     private async void OnResetClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = "Reset Willow settings?",
-            Content = "Playback, taskbar, widget and startup preferences return to their defaults. Your wallpapers and imported skins are kept.",
-            PrimaryButtonText = "Reset settings",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (!await Ui.ConfirmAsync(
+                this,
+                "Reset Willow settings?",
+                "Playback, taskbar, widget and startup preferences return to their defaults. Your wallpapers and imported skins are kept.",
+                "Reset settings",
+                "Cancel"))
         {
             return;
         }
 
-        try
-        {
-            var result = await _client.ResetSettingsAsync();
-            if (!result.Success)
-            {
-                ShowStatus(false, "Could not reset settings", result.Message);
-                return;
-            }
-
-            await LoadAsync();
-            ShowStatus(true, "Settings reset", "Willow is back to its default behaviour.");
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(false, "Could not reset settings", ex.Message);
-        }
+        await Ui.RunCoreAsync(
+            StatusBar,
+            "Could not reset settings",
+            () => _client.ResetSettingsAsync(),
+            "Settings reset",
+            "Willow is back to its default behaviour.",
+            LoadAsync);
     }
 
     private void OnOpenLibraryClick(object sender, RoutedEventArgs e)
@@ -274,27 +251,36 @@ public sealed partial class SettingsPage : Page
         Ui.OpenPath(AppPaths.Logs);
     }
 
+    private async void OnReconnectCoreClick(object sender, RoutedEventArgs e)
+    {
+        ReconnectCoreButton.IsEnabled = false;
+        ReconnectCoreButton.Content = "Connecting…";
+        try
+        {
+            var connected = await _client.EnsureCoreAsync(TimeSpan.FromSeconds(25));
+            if (connected)
+            {
+                Ui.ShowStatus(StatusBar, true, "Core reconnected", "Willow Core is now running and connected.");
+            }
+            else
+            {
+                Ui.ShowStatus(StatusBar, false, "Could not connect", "Willow Core did not respond. Check the logs for details.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+            Ui.ShowStatus(StatusBar, false, "Connection failed", ex.Message);
+        }
+        finally
+        {
+            ReconnectCoreButton.IsEnabled = true;
+            ReconnectCoreButton.Content = "Reconnect Core";
+        }
+    }
+
     private void OnGitHubClick(object sender, RoutedEventArgs e)
     {
         Ui.OpenUrl("https://github.com/DebCrafts/Willow-Tools");
-    }
-
-    private void InitializePicker(object picker)
-    {
-        var window = ((App)Application.Current).MainWindowInstance;
-        if (window == null)
-        {
-            return;
-        }
-
-        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
-    }
-
-    private void ShowStatus(bool success, string title, string message)
-    {
-        StatusBar.Severity = success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
-        StatusBar.Title = title;
-        StatusBar.Message = message;
-        StatusBar.IsOpen = true;
     }
 }

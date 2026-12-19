@@ -1,15 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace WillowTools.Core.Widgets.Rainmeter;
 
-public partial class RainmeterWidgetView : System.Windows.Controls.UserControl, IDisposable
+public partial class RainmeterWidgetView : TimedWidgetView
 {
     private readonly RainmeterSkin _skin;
     private readonly List<(RainmeterMeter Meter, TextBlock Block)> _blocks = new();
-    private readonly DispatcherTimer _timer;
 
     public RainmeterWidgetView(string iniPath)
     {
@@ -46,9 +44,13 @@ public partial class RainmeterWidgetView : System.Windows.Controls.UserControl, 
             _blocks.Add((meter, block));
         }
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => Refresh();
-        _timer.Start();
+        StartTimer(TimeSpan.FromSeconds(1), updateImmediately: false);
+    }
+
+    protected override Task UpdateAsync()
+    {
+        Refresh();
+        return Task.CompletedTask;
     }
 
     private void Refresh()
@@ -62,10 +64,5 @@ public partial class RainmeterWidgetView : System.Windows.Controls.UserControl, 
 
             block.Text = meter.ResolveText();
         }
-    }
-
-    public void Dispose()
-    {
-        _timer.Stop();
     }
 }

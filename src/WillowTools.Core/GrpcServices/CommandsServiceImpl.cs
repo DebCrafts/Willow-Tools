@@ -1,5 +1,6 @@
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
+using Svc = WillowTools.Common.Services;
 using GrpcCommon = WillowTools.Grpc.Common;
 
 namespace WillowTools.Core.GrpcServices;
@@ -19,24 +20,24 @@ public class CommandsServiceImpl : GrpcCommon.Commands.CommandsBase
         
         // Handle commands like --showApp, --showIcons, etc.
         // For now, just acknowledge
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = true, Message = "Command received" });
+        return Task.FromResult(Svc.OperationResult.Ok("Command received").ToGrpc());
     }
 
     public override Task<GrpcCommon.OperationResult> ShowApp(GrpcCommon.Empty request, ServerCallContext context)
     {
         // Show the UI window
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = true, Message = "Show app command received" });
+        return Task.FromResult(Svc.OperationResult.Ok("Show app command received").ToGrpc());
     }
 
     public override Task<GrpcCommon.OperationResult> ShowIcons(GrpcCommon.Empty request, ServerCallContext context)
     {
         // Show desktop icons
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = true, Message = "Show icons command received" });
+        return Task.FromResult(Svc.OperationResult.Ok("Show icons command received").ToGrpc());
     }
 
     public override Task<GrpcCommon.OperationResult> SetVolume(GrpcCommon.SetVolumeRequest request, ServerCallContext context)
     {
         // Set system volume
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = true, Message = $"Volume set to {request.Volume}" });
+        return Task.FromResult(Svc.OperationResult.Ok($"Volume set to {request.Volume}").ToGrpc());
     }
 }

@@ -13,6 +13,7 @@ public interface IWidgetHostService
     Task<IReadOnlyList<WidgetInfo>> GetWidgetsAsync();
     Task<OperationResult> LoadWidgetAsync(string widgetId, int monitorIndex, double x, double y, double width, double height, IReadOnlyDictionary<string, string>? config = null, bool autoPlace = true);
     Task<OperationResult> UnloadWidgetAsync(string widgetId);
+    Task<OperationResult> DeleteWidgetAsync(string widgetId);
     Task<OperationResult> UpdateWidgetConfigAsync(string widgetId, IReadOnlyDictionary<string, string> config);
     Task<OperationResult> SetWidgetLockedAsync(string widgetId, bool locked);
     Task<OperationResult> ImportRainmeterSkinAsync(string skinPath, string destinationFolder);

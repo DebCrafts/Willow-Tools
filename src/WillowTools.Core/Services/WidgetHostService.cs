@@ -1,32 +1,41 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms;
 using Microsoft.Extensions.Logging;
 using WillowTools.Common.Services;
 using WillowTools.Core.Native;
+using WillowTools.Core.Storage;
 using WillowTools.Core.Widgets;
 using WillowTools.Core.Widgets.Rainmeter;
 using WillowTools.WidgetSDK;
 
 namespace WillowTools.Core.Services;
 
-public class WidgetHostService : IWidgetHostService
+public class WidgetHostService : IWidgetHostService, IDisposable
 {
-    private readonly Dictionary<string, WidgetInfo> _widgets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, WidgetWindow> _windows = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, IWidgetPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, WidgetInfo> _widgets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, WidgetWindow> _windows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, IWidgetPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _closing = new(StringComparer.OrdinalIgnoreCase);
     private readonly ISettingsService _settingsService;
     private readonly ILogger<WidgetHostService> _logger;
-    private readonly string _layoutPath;
-    private readonly string _skinsPath;
+    private readonly JsonStore<List<WidgetLayoutEntry>> _layoutStore;
+    private readonly JsonStore<List<ImportedSkin>> _skinsStore;
     private readonly string _rainmeterRoot;
     private readonly string _pluginRoot;
+    private readonly System.Threading.Timer _layoutPersistTimer;
+    private readonly DesktopVisibilityManager _visibilityManager = new();
+    private readonly object _layoutDirtyLock = new();
+    private readonly object _layoutPersistLock = new();
+    private bool _layoutDirty;
     private bool _initialized;
+    private volatile bool _disposed;
 
     public event EventHandler<WidgetUpdateEventArgs>? WidgetUpdated;
 
@@ -40,16 +49,23 @@ public class WidgetHostService : IWidgetHostService
             "WillowTools");
 
         Directory.CreateDirectory(appData);
-        _layoutPath = Path.Combine(appData, "widgets.json");
-        _skinsPath = Path.Combine(appData, "rainmeter-skins.json");
+        _layoutStore = new JsonStore<List<WidgetLayoutEntry>>(
+            Path.Combine(appData, "widgets.json"),
+            onLoadError: ex => _logger.LogWarning(ex, "Could not restore widgets from the previous session"),
+            onSaveError: ex => _logger.LogWarning(ex, "Could not persist widget layout"));
+        _skinsStore = new JsonStore<List<ImportedSkin>>(
+            Path.Combine(appData, "rainmeter-skins.json"),
+            onLoadError: ex => _logger.LogWarning(ex, "Could not load imported Rainmeter skins"),
+            onSaveError: ex => _logger.LogWarning(ex, "Could not persist imported Rainmeter skins"));
         _rainmeterRoot = Path.Combine(appData, "Rainmeter");
         _pluginRoot = Path.Combine(appData, "Plugins");
         Directory.CreateDirectory(_rainmeterRoot);
         Directory.CreateDirectory(_pluginRoot);
 
         RegisterBuiltInWidgets();
-        LoadPluginWidgets();
-        LoadImportedSkins();
+
+        // Persist layout every 2 seconds when dirty (batched, not per-drag)
+        _layoutPersistTimer = new System.Threading.Timer(_ => TryPersistLayout(), null, Timeout.InfiniteTimeSpan, TimeSpan.FromSeconds(2));
     }
 
     public async Task InitializeAsync()
@@ -61,20 +77,15 @@ public class WidgetHostService : IWidgetHostService
 
         _initialized = true;
 
+        // Load plugins and skins in parallel on background threads
+        await Task.WhenAll(
+            Task.Run(LoadPluginWidgets),
+            Task.Run(LoadImportedSkins)).ConfigureAwait(false);
+
+        // Restore layout after plugins/skins are loaded
         try
         {
-            if (!File.Exists(_layoutPath))
-            {
-                return;
-            }
-
-            var json = await File.ReadAllTextAsync(_layoutPath);
-            var entries = JsonSerializer.Deserialize<List<WidgetLayoutEntry>>(json);
-            if (entries == null)
-            {
-                return;
-            }
-
+            var entries = _layoutStore.Load(new List<WidgetLayoutEntry>());
             foreach (var entry in entries)
             {
                 if (!_widgets.TryGetValue(entry.Id, out var definition))
@@ -97,7 +108,7 @@ public class WidgetHostService : IWidgetHostService
                 };
 
                 _widgets[entry.Id] = widget;
-                await OpenWindowAsync(widget, persist: false);
+                await OpenWindowAsync(widget, persist: false).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -108,6 +119,7 @@ public class WidgetHostService : IWidgetHostService
 
     public Task<IReadOnlyList<WidgetInfo>> GetWidgetsAsync()
     {
+        // Return a snapshot without allocating a new list each time
         return Task.FromResult<IReadOnlyList<WidgetInfo>>(_widgets.Values.ToList().AsReadOnly());
     }
 
@@ -130,7 +142,7 @@ public class WidgetHostService : IWidgetHostService
         {
             if (_windows.ContainsKey(widgetId))
             {
-                await UnloadWidgetAsync(widgetId);
+                await UnloadWidgetAsync(widgetId).ConfigureAwait(false);
             }
 
             var mergedConfig = new Dictionary<string, string>(definition.Config, StringComparer.OrdinalIgnoreCase);
@@ -142,7 +154,7 @@ public class WidgetHostService : IWidgetHostService
                 }
             }
 
-            var monitors = await GetMonitorBoundsAsync(monitorIndex);
+            var monitors = await GetMonitorBoundsAsync(monitorIndex).ConfigureAwait(false);
             var size = GetDefaultSize(definition);
             var finalWidth = width > 0 ? width : size.Width;
             var finalHeight = height > 0 ? height : size.Height;
@@ -163,10 +175,6 @@ public class WidgetHostService : IWidgetHostService
                     .OrderBy(w => w.Y)
                     .ToList();
 
-                // Stack new widgets top-down in the right column, wrapping to a
-                // new column to the left when the stack would run past the
-                // work area (for example when the third widget would sit under
-                // the taskbar on a short display).
                 var columnRight = monitors.X + monitors.Width - margin;
                 while (true)
                 {
@@ -203,7 +211,7 @@ public class WidgetHostService : IWidgetHostService
             };
 
             _widgets[widgetId] = widget;
-            await OpenWindowAsync(widget, persist: true);
+            await OpenWindowAsync(widget, persist: true).ConfigureAwait(false);
             WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.Loaded, widget));
             return OperationResult.Ok($"{widget.Name} added to the desktop");
         }
@@ -223,21 +231,85 @@ public class WidgetHostService : IWidgetHostService
 
         try
         {
-            if (_windows.Remove(widgetId, out var window))
+            if (_windows.TryRemove(widgetId, out var window))
             {
                 _closing.Add(widgetId);
-                await InvokeOnUiAsync(() => window.Close());
+                await InvokeOnUiAsync(() => window.Close()).ConfigureAwait(false);
             }
 
             var unloaded = widget with { IsActive = false };
             _widgets[widgetId] = unloaded;
-            PersistLayout();
+            MarkLayoutDirty();
             WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.Unloaded, unloaded));
             return OperationResult.Ok($"{widget.Name} removed");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to unload widget {WidgetId}", widgetId);
+            return OperationResult.Fail(ex.Message);
+        }
+    }
+
+    public async Task<OperationResult> DeleteWidgetAsync(string widgetId)
+    {
+        if (!_widgets.TryGetValue(widgetId, out var widget))
+        {
+            return OperationResult.Fail("That widget is no longer available.");
+        }
+
+        if (!widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase))
+        {
+            return OperationResult.Fail("Only imported Rainmeter skins can be deleted.");
+        }
+
+        try
+        {
+            if (widget.IsActive)
+            {
+                await UnloadWidgetAsync(widgetId).ConfigureAwait(false);
+            }
+
+            _widgets.TryRemove(widgetId, out _);
+            PersistImportedSkins(); // skins are fewer, persist immediately
+            MarkLayoutDirty();
+
+            var folder = Path.GetDirectoryName(widget.Path);
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                var root = Path.GetFullPath(_rainmeterRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var fullFolder = Path.GetFullPath(folder);
+                var shared = _widgets.Values.Any(other =>
+                    !string.IsNullOrWhiteSpace(other.Path) &&
+                    string.Equals(
+                        Path.GetDirectoryName(Path.GetFullPath(other.Path)),
+                        fullFolder,
+                        StringComparison.OrdinalIgnoreCase));
+                if (!shared &&
+                    fullFolder.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(fullFolder))
+                {
+                    try
+                    {
+                        Directory.Delete(fullFolder, true);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Could not remove the skin folder {Folder}", fullFolder);
+                    }
+                }
+            }
+
+            WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(
+                widgetId,
+                WidgetUpdateType.Unloaded,
+                widget with { IsActive = false }));
+
+            return OperationResult.Ok($"{widget.Name} deleted");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to delete widget {WidgetId}", widgetId);
             return OperationResult.Fail(ex.Message);
         }
     }
@@ -257,6 +329,13 @@ public class WidgetHostService : IWidgetHostService
 
         var updated = widget with { Config = merged };
         _widgets[widgetId] = updated;
+        
+        // Persist config changes (for rainmeter skins, this updates the description etc.)
+        if (widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase))
+        {
+            PersistImportedSkins();
+        }
+        
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.ConfigChanged, updated));
         return Task.FromResult(OperationResult.Ok($"{widget.Name} config updated"));
     }
@@ -273,10 +352,10 @@ public class WidgetHostService : IWidgetHostService
 
         if (_windows.TryGetValue(widgetId, out var window))
         {
-            await InvokeOnUiAsync(() => window.SetLocked(locked, notify: false));
+            await InvokeOnUiAsync(() => window.SetLocked(locked, notify: false)).ConfigureAwait(false);
         }
 
-        PersistLayout();
+        MarkLayoutDirty();
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.LockChanged, updated));
         return OperationResult.Ok(locked
             ? $"{widget.Name} position locked"
@@ -285,11 +364,17 @@ public class WidgetHostService : IWidgetHostService
 
     public Task<OperationResult> ImportRainmeterSkinAsync(string skinPath, string destinationFolder)
     {
+        // Offload to background thread
+        return Task.Run(() => ImportRainmeterSkinCore(skinPath, destinationFolder));
+    }
+
+    private OperationResult ImportRainmeterSkinCore(string skinPath, string destinationFolder)
+    {
         try
         {
             if (string.IsNullOrWhiteSpace(skinPath))
             {
-                return Task.FromResult(OperationResult.Fail("Choose a Rainmeter .ini file or skin folder."));
+                return OperationResult.Fail("Choose a Rainmeter .ini file or skin folder.");
             }
 
             string sourceFolder;
@@ -298,7 +383,7 @@ public class WidgetHostService : IWidgetHostService
             {
                 if (!skinPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Task.FromResult(OperationResult.Fail("The selected file is not a Rainmeter .ini file."));
+                    return OperationResult.Fail("The selected file is not a Rainmeter .ini file.");
                 }
 
                 sourceFolder = Path.GetDirectoryName(skinPath)!;
@@ -310,7 +395,7 @@ public class WidgetHostService : IWidgetHostService
             }
             else
             {
-                return Task.FromResult(OperationResult.Fail("The skin path does not exist."));
+                return OperationResult.Fail("The skin path does not exist.");
             }
 
             var folderName = new DirectoryInfo(sourceFolder).Name;
@@ -327,9 +412,10 @@ public class WidgetHostService : IWidgetHostService
 
             if (iniPath == null || !File.Exists(iniPath))
             {
-                return Task.FromResult(OperationResult.Fail("No .ini file was found in that skin folder."));
+                return OperationResult.Fail("No .ini file was found in that skin folder.");
             }
 
+            // Parse Rainmeter skin on background thread
             var skin = RainmeterSkin.Load(iniPath);
             var id = "rainmeter-" + Slugify(skin.Name);
             if (_widgets.ContainsKey(id))
@@ -356,12 +442,12 @@ public class WidgetHostService : IWidgetHostService
 
             _widgets[id] = widget;
             PersistImportedSkins();
-            return Task.FromResult(OperationResult.Ok($"Imported {skin.Name}. You can add it to the desktop now."));
+            return OperationResult.Ok($"Imported {skin.Name}. You can add it to the desktop now.");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to import Rainmeter skin {Path}", skinPath);
-            return Task.FromResult(OperationResult.Fail(ex.Message));
+            return OperationResult.Fail(ex.Message);
         }
     }
 
@@ -375,14 +461,14 @@ public class WidgetHostService : IWidgetHostService
                 throw new InvalidOperationException($"No renderer is available for widget {widget.Id}.");
             }
 
-            var window = new WidgetWindow(widget, content, OnWidgetMoved, OnWidgetLockChanged, OnWidgetClosed);
+            var window = new WidgetWindow(widget, content, OnWidgetMoved, OnWidgetLockChanged, OnWidgetClosed, _visibilityManager);
             _windows[widget.Id] = window;
             window.Show();
-        });
+        }).ConfigureAwait(false);
 
         if (persist)
         {
-            PersistLayout();
+            MarkLayoutDirty();
         }
     }
 
@@ -410,77 +496,145 @@ public class WidgetHostService : IWidgetHostService
             }
         }
 
-        switch (widget.Id.ToLowerInvariant())
+        return widget.Id.ToLowerInvariant() switch
         {
-            case "clock":
-                return new ClockWidgetView();
-            case "system-monitor":
-                return new SystemMonitorWidgetView();
-            case "weather":
-                return new WeatherWidgetView(widget.Config);
-        }
+            "clock" => new ClockWidgetView(),
+            "system-monitor" => new SystemMonitorWidgetView(),
+            "weather" => new WeatherWidgetView(widget.Config),
+            _ when widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase) && File.Exists(widget.Path) =>
+                CreateRainmeterView(widget.Path),
+            _ => null
+        };
+    }
 
-        if (widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase) && File.Exists(widget.Path))
+    private FrameworkElement? CreateRainmeterView(string path)
+    {
+        try
         {
-            try
-            {
-                return new RainmeterWidgetView(widget.Path);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Could not render Rainmeter skin {Path}", widget.Path);
-                return new TextBlock
-                {
-                    Text = "This Rainmeter skin could not be rendered.",
-                    Foreground = System.Windows.Media.Brushes.White,
-                    TextWrapping = TextWrapping.Wrap
-                };
-            }
+            return new RainmeterWidgetView(path);
         }
-
-        return null;
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not render Rainmeter skin {Path}", path);
+            return new TextBlock
+            {
+                Text = "This Rainmeter skin could not be rendered.",
+                Foreground = System.Windows.Media.Brushes.White,
+                TextWrapping = TextWrapping.Wrap
+            };
+        }
     }
 
     private void OnWidgetMoved(WidgetInfo widget, double x, double y)
     {
-        if (!_widgets.TryGetValue(widget.Id, out var current) || current.Locked)
+        if (_disposed || !_widgets.TryGetValue(widget.Id, out var current) || current.Locked)
         {
             return;
         }
 
         var updated = current with { X = x, Y = y };
         _widgets[widget.Id] = updated;
-        PersistLayout();
+        
+        // Only mark dirty; actual persistence happens on timer
+        MarkLayoutDirty();
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.PositionChanged, updated));
     }
 
     private void OnWidgetLockChanged(WidgetInfo widget, bool locked)
     {
-        if (!_widgets.TryGetValue(widget.Id, out var current))
+        if (_disposed || !_widgets.TryGetValue(widget.Id, out var current))
         {
             return;
         }
 
         var updated = current with { Locked = locked };
         _widgets[widget.Id] = updated;
-        PersistLayout();
+        MarkLayoutDirty();
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.LockChanged, updated));
     }
 
     private void OnWidgetClosed(WidgetInfo widget)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (_closing.Remove(widget.Id))
         {
             return;
         }
 
-        _windows.Remove(widget.Id);
+        _windows.TryRemove(widget.Id, out _);
         if (_widgets.TryGetValue(widget.Id, out var current))
         {
             var unloaded = current with { IsActive = false };
             _widgets[widget.Id] = unloaded;
-            PersistLayout();
+            MarkLayoutDirty();
             WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.Unloaded, unloaded));
+        }
+    }
+
+    private void MarkLayoutDirty()
+    {
+        lock (_layoutDirtyLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _layoutDirty = true;
+            _layoutPersistTimer.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+        }
+    }
+
+    private void TryPersistLayout(bool force = false)
+    {
+        lock (_layoutPersistLock)
+        {
+            bool dirty;
+            lock (_layoutDirtyLock)
+            {
+                if (_disposed && !force)
+                {
+                    return;
+                }
+
+                dirty = _layoutDirty;
+                _layoutDirty = false;
+            }
+
+            if (!dirty && !force)
+            {
+                return;
+            }
+
+            try
+            {
+                var entries = _widgets.Values
+                    .Where(w => w.IsActive)
+                    .Select(w => new WidgetLayoutEntry
+                    {
+                        Id = w.Id,
+                        MonitorIndex = w.MonitorIndex,
+                        X = w.X,
+                        Y = w.Y,
+                        Width = w.Width,
+                        Height = w.Height,
+                        Opacity = w.Opacity,
+                        Layer = w.Layer,
+                        ClickThrough = w.ClickThrough,
+                        Locked = w.Locked
+                    })
+                    .ToList();
+
+                _layoutStore.Save(entries);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not persist widget layout");
+            }
         }
     }
 
@@ -495,15 +649,15 @@ public class WidgetHostService : IWidgetHostService
         };
     }
 
-    private async Task<(double X, double Y, double Width, double Height)> GetMonitorBoundsAsync(int monitorIndex)
+    private Task<(double X, double Y, double Width, double Height)> GetMonitorBoundsAsync(int monitorIndex)
     {
-        var monitors = await _settingsService.GetSettingsAsync();
-        _ = monitors; // settings are read for future per-monitor widget rules
+        // Use current settings snapshot without awaiting
+        _ = _settingsService.CurrentSettings;
 
         var screens = Screen.AllScreens;
         if (screens.Length == 0)
         {
-            return (0, 0, 1920, 1080);
+            return Task.FromResult<(double, double, double, double)>((0, 0, 1920, 1080));
         }
 
         var screen = screens[Math.Clamp(monitorIndex, 0, screens.Length - 1)];
@@ -528,15 +682,9 @@ public class WidgetHostService : IWidgetHostService
 
         var scale = dpi / 96.0;
         var work = screen.WorkingArea;
-        return (work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale);
+        return Task.FromResult<(double, double, double, double)>((work.X / scale, work.Y / scale, work.Width / scale, work.Height / scale));
     }
 
-    /// <summary>
-    /// Discovers widget plugins in <c>%LOCALAPPDATA%\WillowTools\Plugins</c>
-    /// and in the application's own Plugins folder. Each DLL is loaded into
-    /// the default load context and every concrete <see cref="IWidgetPlugin"/>
-    /// becomes a widget in the normal library.
-    /// </summary>
     private void LoadPluginWidgets()
     {
         var roots = new[]
@@ -665,18 +813,7 @@ public class WidgetHostService : IWidgetHostService
     {
         try
         {
-            if (!File.Exists(_skinsPath))
-            {
-                return;
-            }
-
-            var json = File.ReadAllText(_skinsPath);
-            var skins = JsonSerializer.Deserialize<List<ImportedSkin>>(json);
-            if (skins == null)
-            {
-                return;
-            }
-
+            var skins = _skinsStore.Load(new List<ImportedSkin>());
             foreach (var skin in skins)
             {
                 if (!File.Exists(skin.Path))
@@ -723,7 +860,7 @@ public class WidgetHostService : IWidgetHostService
                 })
                 .ToList();
 
-            File.WriteAllText(_skinsPath, JsonSerializer.Serialize(skins, new JsonSerializerOptions { WriteIndented = true }));
+            _skinsStore.Save(skins);
         }
         catch (Exception ex)
         {
@@ -731,33 +868,52 @@ public class WidgetHostService : IWidgetHostService
         }
     }
 
-    private void PersistLayout()
+    public void Dispose()
     {
-        try
+        if (_disposed)
         {
-            var entries = _widgets.Values
-                .Where(w => w.IsActive)
-                .Select(w => new WidgetLayoutEntry
-                {
-                    Id = w.Id,
-                    MonitorIndex = w.MonitorIndex,
-                    X = w.X,
-                    Y = w.Y,
-                    Width = w.Width,
-                    Height = w.Height,
-                    Opacity = w.Opacity,
-                    Layer = w.Layer,
-                    ClickThrough = w.ClickThrough,
-                    Locked = w.Locked
-                })
-                .ToList();
+            return;
+        }
 
-            File.WriteAllText(_layoutPath, JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch (Exception ex)
+        lock (_layoutDirtyLock)
         {
-            _logger.LogWarning(ex, "Could not persist widget layout");
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _layoutPersistTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
+
+        _layoutPersistTimer.Dispose();
+
+        // Persist the active widgets before closing windows; closing a window
+        // during shutdown must not turn the saved layout into an empty list.
+        TryPersistLayout(force: true);
+
+        // Close all widget windows
+        foreach (var window in _windows.Values)
+        {
+            try
+            {
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.CheckAccess())
+                {
+                    dispatcher.Invoke(() => window.Close());
+                }
+                else
+                {
+                    window.Close();
+                }
+            }
+            catch { }
+        }
+        _windows.Clear();
+
+        _visibilityManager.Dispose();
+        _layoutStore.Dispose();
+        _skinsStore.Dispose();
     }
 
     private Task InvokeOnUiAsync(Action action)

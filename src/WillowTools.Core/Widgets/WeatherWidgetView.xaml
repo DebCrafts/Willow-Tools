@@ -1,6 +1,7 @@
-<UserControl x:Class="WillowTools.Core.Widgets.WeatherWidgetView"
+<widgets:TimedWidgetView x:Class="WillowTools.Core.Widgets.WeatherWidgetView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:widgets="clr-namespace:WillowTools.Core.Widgets">
     <StackPanel>
         <Grid>
             <TextBlock x:Name="CityText"
@@ -43,4 +44,4 @@
                    Foreground="#7E9585"
                    Text=" " />
     </StackPanel>
-</UserControl>
+</widgets:TimedWidgetView>

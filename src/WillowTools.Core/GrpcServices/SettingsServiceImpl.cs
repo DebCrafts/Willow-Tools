@@ -16,48 +16,48 @@ public class SettingsServiceImpl : GrpcCommon.SettingsService.SettingsServiceBas
         _logger = logger;
     }
 
-    public override Task<GrpcCommon.SettingsModel> GetSettings(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.SettingsModel> GetSettings(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var settings = _settingsService.GetSettingsAsync().Result;
-        return Task.FromResult(MapToGrpc(settings));
+        var settings = await _settingsService.GetSettingsAsync().ConfigureAwait(false);
+        return MapToGrpc(settings);
     }
 
-    public override Task<GrpcCommon.OperationResult> UpdateSettings(GrpcCommon.SettingsModel request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> UpdateSettings(GrpcCommon.SettingsModel request, ServerCallContext context)
     {
         var settings = MapFromGrpc(request);
-        var result = _settingsService.UpdateSettingsAsync(settings).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _settingsService.UpdateSettingsAsync(settings).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> ResetSettings(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> ResetSettings(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var result = _settingsService.ResetSettingsAsync().Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _settingsService.ResetSettingsAsync().ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.ApplicationRulesModel> GetApplicationRules(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.ApplicationRulesModel> GetApplicationRules(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var rules = _settingsService.GetApplicationRulesAsync().Result;
-        return Task.FromResult(MapRulesToGrpc(rules));
+        var rules = await _settingsService.GetApplicationRulesAsync().ConfigureAwait(false);
+        return MapRulesToGrpc(rules);
     }
 
-    public override Task<GrpcCommon.OperationResult> UpdateApplicationRules(GrpcCommon.ApplicationRulesModel request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> UpdateApplicationRules(GrpcCommon.ApplicationRulesModel request, ServerCallContext context)
     {
         var rules = MapRulesFromGrpc(request);
-        var result = _settingsService.UpdateApplicationRulesAsync(rules).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _settingsService.UpdateApplicationRulesAsync(rules).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.SettingsExport> ExportSettings(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.SettingsExport> ExportSettings(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var json = _settingsService.ExportSettingsAsync().Result;
-        return Task.FromResult(new GrpcCommon.SettingsExport { Json = json });
+        var json = await _settingsService.ExportSettingsAsync().ConfigureAwait(false);
+        return new GrpcCommon.SettingsExport { Json = json };
     }
 
-    public override Task<GrpcCommon.OperationResult> ImportSettings(GrpcCommon.ImportSettingsRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> ImportSettings(GrpcCommon.ImportSettingsRequest request, ServerCallContext context)
     {
-        var result = _settingsService.ImportSettingsAsync(request.Json).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _settingsService.ImportSettingsAsync(request.Json).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
     private GrpcCommon.SettingsModel MapToGrpc(Svc.SettingsModel settings)

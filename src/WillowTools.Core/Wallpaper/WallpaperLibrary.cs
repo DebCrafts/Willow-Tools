@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -5,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using WillowTools.Common.Services;
 
 namespace WillowTools.Core.Wallpaper;
@@ -17,9 +19,36 @@ public sealed class WallpaperLibrary
 {
     private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".bmp", ".gif"];
     private static readonly string[] VideoExtensions = [".mp4", ".wmv", ".avi", ".mov", ".webm", ".mkv"];
+    private static readonly string[] WebUrlKeys = ["url", "Url", "URL"];
     private const string WebExtension = ".webs";
 
-    private readonly object _sync = new();
+    private static readonly (string Name, string Hex)[] SolidColors =
+    [
+        ("Ink Black", "#05070A"),
+        ("Paper White", "#F2F0EA"),
+        ("Willow Green", "#3F6B52"),
+        ("Deep Teal", "#0E3B3E"),
+        ("Plum Night", "#241429"),
+    ];
+
+    private static readonly WallpaperInfo[] SolidWallpapers = CreateSolidWallpapers();
+
+    private readonly object _scanGate = new();
+    private readonly object _scanTaskSync = new();
+    private readonly object _catalogSync = new();
+    private readonly Dictionary<string, CatalogEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, WallpaperInfo> _byId = new(StringComparer.Ordinal);
+    private IReadOnlyList<WallpaperInfo> _snapshot = Array.Empty<WallpaperInfo>();
+    private string[] _lastOrderedPaths = Array.Empty<string>();
+    private Task<IReadOnlyList<WallpaperInfo>>? _inFlightScan;
+    private bool _catalogInitialized;
+    private bool _catalogStale;
+    private bool _snapshotDirty;
+
+    private readonly Channel<ThumbnailWork> _thumbnailQueue =
+        Channel.CreateUnbounded<ThumbnailWork>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly ConcurrentDictionary<string, byte> _pendingThumbnailJobs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _failedThumbnailJobs = new(StringComparer.OrdinalIgnoreCase);
 
     public WallpaperLibrary()
     {
@@ -33,17 +62,25 @@ public sealed class WallpaperLibrary
         Directory.CreateDirectory(ThumbnailPath);
 
         EnsureSeedWallpapers();
+        _ = Task.Run(ProcessThumbnailQueueAsync);
     }
 
     public string LibraryPath { get; }
 
     public string ThumbnailPath { get; }
 
+    /// <summary>
+    /// Returns the current catalogue, re-statting files so added, removed and
+    /// edited wallpapers are picked up while unchanged entries reuse cached
+    /// metadata and hashes.
+    /// </summary>
     public IReadOnlyList<WallpaperInfo> Scan()
     {
-        lock (_sync)
+        lock (_scanGate)
         {
-            var result = new List<WallpaperInfo>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var orderedPaths = new List<string>();
+            var changed = false;
 
             foreach (var path in Directory.EnumerateFiles(LibraryPath).OrderBy(Path.GetFileName))
             {
@@ -54,82 +91,175 @@ public sealed class WallpaperLibrary
                     continue;
                 }
 
-                if (type == WallpaperType.Image || type == WallpaperType.Gif)
+                long length;
+                DateTime lastWriteUtc;
+                try
                 {
-                    result.Add(CreateWallpaper(path, type, GetOrCreateThumbnail(path)));
+                    var fileInfo = new FileInfo(path);
+                    if (!fileInfo.Exists)
+                    {
+                        continue;
+                    }
+
+                    length = fileInfo.Length;
+                    lastWriteUtc = fileInfo.LastWriteTimeUtc;
                 }
-                else if (type == WallpaperType.Video)
+                catch
                 {
-                    // Scanning stays fast: missing frames are extracted on a
-                    // background STA thread by WallpaperPreviewService.
-                    result.Add(CreateWallpaper(path, type, GetVideoThumbnail(path)));
+                    continue;
                 }
-                else
+
+                seen.Add(path);
+                orderedPaths.Add(path);
+
+                CatalogEntry? existing;
+                lock (_catalogSync)
                 {
-                    result.Add(CreateWallpaper(path, type, GetWebThumbnail(path), ReadWebName(path)));
+                    _entries.TryGetValue(path, out existing);
                 }
+
+                if (existing != null &&
+                    existing.Type == type &&
+                    existing.Length == length &&
+                    existing.LastWriteTimeUtc == lastWriteUtc)
+                {
+                    if (RefreshEntryThumbnail(existing, type, path, lastWriteUtc))
+                    {
+                        changed = true;
+                    }
+
+                    continue;
+                }
+
+                var newEntry = CreateEntry(path, type, length, lastWriteUtc);
+                lock (_catalogSync)
+                {
+                    if (existing != null)
+                    {
+                        _byId.Remove(existing.Info.Id);
+                    }
+
+                    _entries[path] = newEntry;
+                    _byId[newEntry.Info.Id] = newEntry.Info;
+                }
+
+                changed = true;
             }
 
-            // Built-in solid colours are always available.
-            var colors = new (string Name, string Hex)[]
+            lock (_catalogSync)
             {
-                ("Ink Black", "#05070A"),
-                ("Paper White", "#F2F0EA"),
-                ("Willow Green", "#3F6B52"),
-                ("Deep Teal", "#0E3B3E"),
-                ("Plum Night", "#241429"),
-            };
-
-            foreach (var (name, hex) in colors)
-            {
-                var id = "solid-" + name.ToLowerInvariant().Replace(' ', '-');
-                result.Insert(0, new WallpaperInfo
+                if (_entries.Count > seen.Count)
                 {
-                    Id = id,
-                    Name = name,
-                    Path = "color:" + hex,
-                    Type = WallpaperType.Image,
-                    Properties = new Dictionary<string, string> { ["color"] = hex, ["solid"] = "true" }
-                });
+                    List<string>? removed = null;
+                    foreach (var key in _entries.Keys)
+                    {
+                        if (!seen.Contains(key))
+                        {
+                            (removed ??= new List<string>()).Add(key);
+                        }
+                    }
+
+                    if (removed != null)
+                    {
+                        foreach (var key in removed)
+                        {
+                            if (_entries.Remove(key, out var removedEntry))
+                            {
+                                _byId.Remove(removedEntry.Info.Id);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+
+                if (!changed && !PathsEqual(_lastOrderedPaths, orderedPaths))
+                {
+                    changed = true;
+                }
+
+                _lastOrderedPaths = orderedPaths.ToArray();
+                if (changed || _snapshotDirty || !_catalogInitialized)
+                {
+                    RebuildSnapshotLocked(orderedPaths);
+                    _snapshotDirty = false;
+                }
+
+                _catalogInitialized = true;
+                _catalogStale = false;
+                return _snapshot;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Coalesces concurrent refresh requests onto a single background scan.
+    /// </summary>
+    public Task<IReadOnlyList<WallpaperInfo>> ScanAsync(CancellationToken cancellationToken = default)
+    {
+        Task<IReadOnlyList<WallpaperInfo>> scanTask;
+        lock (_scanTaskSync)
+        {
+            if (_inFlightScan == null || _inFlightScan.IsCompleted)
+            {
+                _inFlightScan = Task.Run(Scan);
             }
 
-            return result;
+            scanTask = _inFlightScan;
+        }
+
+        return cancellationToken.CanBeCanceled ? scanTask.WaitAsync(cancellationToken) : scanTask;
+    }
+
+    /// <summary>
+    /// Marks the catalogue stale so the next lookup performs a refresh even
+    /// when the requested id was cached previously.
+    /// </summary>
+    public void Invalidate()
+    {
+        lock (_catalogSync)
+        {
+            _catalogStale = true;
         }
     }
 
     public WallpaperInfo? Find(string id)
     {
-        return Scan().FirstOrDefault(w => w.Id == id);
+        lock (_catalogSync)
+        {
+            if (!_catalogStale && _catalogInitialized && _byId.TryGetValue(id, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        Scan();
+
+        lock (_catalogSync)
+        {
+            return _byId.TryGetValue(id, out var info) ? info : null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the cached web URL for a scanned wallpaper, falling back to
+    /// reading the descriptor when the catalogue has not seen it yet.
+    /// </summary>
+    public string? GetWebUrl(string path)
+    {
+        lock (_catalogSync)
+        {
+            if (_entries.TryGetValue(path, out var entry))
+            {
+                return entry.WebUrl;
+            }
+        }
+
+        return ReadWebUrl(path);
     }
 
     public static string? ReadWebUrl(string path)
     {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
-
-            var text = File.ReadAllText(path).Trim();
-            if (text.StartsWith('{'))
-            {
-                using var document = JsonDocument.Parse(text);
-                foreach (var name in new[] { "url", "Url", "URL" })
-                {
-                    if (document.RootElement.TryGetProperty(name, out var url))
-                    {
-                        return url.GetString();
-                    }
-                }
-            }
-
-            return text.Length > 0 ? text : null;
-        }
-        catch
-        {
-            return null;
-        }
+        return ReadWebMetadata(path).Url;
     }
 
     public static string CreateIdForPath(string path)
@@ -146,39 +276,353 @@ public sealed class WallpaperLibrary
         return Path.Combine(ThumbnailPath, CreateIdForPath(sourcePath) + ".jpg");
     }
 
-    private static WallpaperInfo CreateWallpaper(string path, WallpaperType type, string? thumbnail, string? displayName = null)
+    private string GetCachedThumbnailPathForId(string id)
     {
-        return new WallpaperInfo
+        return Path.Combine(ThumbnailPath, id + ".jpg");
+    }
+
+    private static WallpaperInfo[] CreateSolidWallpapers()
+    {
+        var wallpapers = new WallpaperInfo[SolidColors.Length];
+        for (var i = 0; i < SolidColors.Length; i++)
         {
-            Id = CreateIdForPath(path),
-            Name = displayName ?? Path.GetFileNameWithoutExtension(path),
+            var (name, hex) = SolidColors[i];
+            wallpapers[i] = new WallpaperInfo
+            {
+                Id = "solid-" + name.ToLowerInvariant().Replace(' ', '-'),
+                Name = name,
+                Path = "color:" + hex,
+                Type = WallpaperType.Image,
+                Properties = new Dictionary<string, string> { ["color"] = hex, ["solid"] = "true" }
+            };
+        }
+
+        return wallpapers;
+    }
+
+    private void RebuildSnapshotLocked(IReadOnlyList<string> orderedPaths)
+    {
+        var result = new List<WallpaperInfo>(orderedPaths.Count + SolidWallpapers.Length);
+        for (var i = SolidWallpapers.Length - 1; i >= 0; i--)
+        {
+            result.Add(SolidWallpapers[i]);
+        }
+
+        foreach (var path in orderedPaths)
+        {
+            if (_entries.TryGetValue(path, out var entry))
+            {
+                result.Add(entry.Info);
+            }
+        }
+
+        _snapshot = result;
+
+        var byId = new Dictionary<string, WallpaperInfo>(StringComparer.Ordinal);
+        foreach (var solid in SolidWallpapers)
+        {
+            byId[solid.Id] = solid;
+        }
+
+        foreach (var path in orderedPaths)
+        {
+            if (_entries.TryGetValue(path, out var entry))
+            {
+                byId[entry.Info.Id] = entry.Info;
+            }
+        }
+
+        _byId = byId;
+    }
+
+    private static bool PathsEqual(string[] previous, List<string> current)
+    {
+        if (previous.Length != current.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < previous.Length; i++)
+        {
+            if (!string.Equals(previous[i], current[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private CatalogEntry CreateEntry(string path, WallpaperType type, long length, DateTime lastWriteUtc)
+    {
+        var id = CreateIdForPath(path);
+        var cachedThumbnailPath = GetCachedThumbnailPathForId(id);
+        string? webUrl = null;
+        string? webName = null;
+        string? thumbnailPath;
+
+        switch (type)
+        {
+            case WallpaperType.Image:
+            case WallpaperType.Gif:
+                thumbnailPath = ResolveImageThumbnail(path, cachedThumbnailPath, length, lastWriteUtc);
+                break;
+            case WallpaperType.Video:
+                thumbnailPath = ResolveVideoThumbnail(cachedThumbnailPath, lastWriteUtc);
+                break;
+            case WallpaperType.Web:
+                var metadata = ReadWebMetadata(path);
+                webUrl = metadata.Url;
+                webName = metadata.Name;
+                thumbnailPath = ResolveWebThumbnail(cachedThumbnailPath, lastWriteUtc, webUrl);
+                break;
+            default:
+                thumbnailPath = null;
+                break;
+        }
+
+        var properties = new Dictionary<string, string>();
+        if (type == WallpaperType.Web && !string.IsNullOrWhiteSpace(webUrl))
+        {
+            properties["url"] = webUrl;
+        }
+
+        var info = new WallpaperInfo
+        {
+            Id = id,
+            Name = webName ?? Path.GetFileNameWithoutExtension(path),
             Path = path,
             Type = type,
-            ThumbnailPath = thumbnail,
-            Properties = new Dictionary<string, string>()
+            ThumbnailPath = thumbnailPath,
+            Properties = properties
+        };
+
+        return new CatalogEntry
+        {
+            Path = path,
+            Type = type,
+            Length = length,
+            LastWriteTimeUtc = lastWriteUtc,
+            CachedThumbnailPath = cachedThumbnailPath,
+            WebUrl = webUrl,
+            WebName = webName,
+            Info = info
         };
     }
 
-    private static string? ReadWebName(string path)
+    private bool RefreshEntryThumbnail(CatalogEntry entry, WallpaperType type, string path, DateTime lastWriteUtc)
+    {
+        string? newThumbnail;
+        switch (type)
+        {
+            case WallpaperType.Image:
+            case WallpaperType.Gif:
+                newThumbnail = ResolveImageThumbnail(path, entry.CachedThumbnailPath, entry.Length, lastWriteUtc);
+                break;
+            case WallpaperType.Video:
+                newThumbnail = ResolveVideoThumbnail(entry.CachedThumbnailPath, lastWriteUtc);
+                break;
+            case WallpaperType.Web:
+                newThumbnail = ResolveWebThumbnail(entry.CachedThumbnailPath, lastWriteUtc, entry.WebUrl);
+                break;
+            default:
+                return false;
+        }
+
+        if (string.Equals(entry.Info.ThumbnailPath, newThumbnail, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        lock (_catalogSync)
+        {
+            entry.Info = entry.Info with { ThumbnailPath = newThumbnail };
+            _byId[entry.Info.Id] = entry.Info;
+            _snapshotDirty = true;
+        }
+
+        return true;
+    }
+
+    private string ResolveImageThumbnail(string imagePath, string cachedThumbnailPath, long length, DateTime lastWriteUtc)
     {
         try
         {
-            var text = File.ReadAllText(path);
-            if (text.TrimStart().StartsWith('{'))
+            var cached = new FileInfo(cachedThumbnailPath);
+            if (cached.Exists && cached.LastWriteTimeUtc >= lastWriteUtc)
             {
-                using var document = JsonDocument.Parse(text);
-                if (document.RootElement.TryGetProperty("name", out var name))
+                return cachedThumbnailPath;
+            }
+
+            ScheduleThumbnail(imagePath, cachedThumbnailPath, length, lastWriteUtc);
+            return imagePath;
+        }
+        catch
+        {
+            return imagePath;
+        }
+    }
+
+    private void ScheduleThumbnail(string imagePath, string cachedThumbnailPath, long length, DateTime lastWriteUtc)
+    {
+        var key = string.Concat(
+            imagePath,
+            "|",
+            length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "|",
+            lastWriteUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        if (_failedThumbnailJobs.ContainsKey(key) || !_pendingThumbnailJobs.TryAdd(key, 0))
+        {
+            return;
+        }
+
+        if (!_thumbnailQueue.Writer.TryWrite(new ThumbnailWork(key, imagePath, cachedThumbnailPath, length, lastWriteUtc)))
+        {
+            _pendingThumbnailJobs.TryRemove(key, out _);
+        }
+    }
+
+    private async Task ProcessThumbnailQueueAsync()
+    {
+        var reader = _thumbnailQueue.Reader;
+        try
+        {
+            while (await reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                while (reader.TryRead(out var work))
                 {
-                    return name.GetString();
+                    try
+                    {
+                        var source = new FileInfo(work.ImagePath);
+                        if (!source.Exists ||
+                            source.Length != work.Length ||
+                            source.LastWriteTimeUtc != work.LastWriteTimeUtc)
+                        {
+                            continue;
+                        }
+
+                        WriteImageThumbnail(work.ImagePath, work.CachedThumbnailPath);
+
+                        lock (_catalogSync)
+                        {
+                            if (_entries.TryGetValue(work.ImagePath, out var entry) &&
+                                entry.Length == work.Length &&
+                                entry.LastWriteTimeUtc == work.LastWriteTimeUtc &&
+                                !string.Equals(entry.Info.ThumbnailPath, work.CachedThumbnailPath, StringComparison.Ordinal))
+                            {
+                                entry.Info = entry.Info with { ThumbnailPath = work.CachedThumbnailPath };
+                                _byId[entry.Info.Id] = entry.Info;
+                                _snapshotDirty = true;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        _failedThumbnailJobs.TryAdd(work.Key, 0);
+                    }
+                    finally
+                    {
+                        _pendingThumbnailJobs.TryRemove(work.Key, out _);
+                    }
                 }
             }
         }
         catch
         {
-            // ignored
+            // Background thumbnail generation is best-effort.
         }
+    }
 
-        return null;
+    private static void WriteImageThumbnail(string imagePath, string thumbnailPath)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(thumbnailPath)!);
+        var tempPath = thumbnailPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using var image = Image.FromFile(imagePath);
+            using var resized = Resize(image, 480, 270);
+            resized.Save(tempPath, ImageFormat.Jpeg);
+            File.Move(tempPath, thumbnailPath, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of the temporary thumbnail.
+            }
+        }
+    }
+
+    private static (string? Url, string? Name) ReadWebMetadata(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return (null, null);
+            }
+
+            var text = File.ReadAllText(path);
+            var trimmed = text.Trim();
+            string? url = null;
+            string? name = null;
+
+            if (trimmed.StartsWith('{'))
+            {
+                using var document = JsonDocument.Parse(trimmed);
+                var hasUrl = false;
+                foreach (var key in WebUrlKeys)
+                {
+                    if (document.RootElement.TryGetProperty(key, out var urlElement))
+                    {
+                        try
+                        {
+                            url = urlElement.GetString();
+                        }
+                        catch
+                        {
+                            url = null;
+                        }
+
+                        hasUrl = true;
+                        break;
+                    }
+                }
+
+                if (!hasUrl)
+                {
+                    url = trimmed.Length > 0 ? trimmed : null;
+                }
+
+                try
+                {
+                    if (document.RootElement.TryGetProperty("name", out var nameElement))
+                    {
+                        name = nameElement.GetString();
+                    }
+                }
+                catch
+                {
+                    name = null;
+                }
+
+                return (url, name);
+            }
+
+            return (trimmed.Length > 0 ? trimmed : null, null);
+        }
+        catch
+        {
+            return (null, null);
+        }
     }
 
     private static WallpaperType GetWallpaperType(string extension)
@@ -201,38 +645,13 @@ public sealed class WallpaperLibrary
         return VideoExtensions.Contains(extension) ? WallpaperType.Video : WallpaperType.Unknown;
     }
 
-    private string GetOrCreateThumbnail(string imagePath)
+    private static string? ResolveVideoThumbnail(string cachedThumbnailPath, DateTime sourceTimeUtc)
     {
         try
         {
-            var thumbnail = GetCachedThumbnailPath(imagePath);
-            var source = new FileInfo(imagePath);
-            var cached = new FileInfo(thumbnail);
-            if (cached.Exists && cached.LastWriteTimeUtc >= source.LastWriteTimeUtc)
-            {
-                return thumbnail;
-            }
-
-            using var image = Image.FromFile(imagePath);
-            using var resized = Resize(image, 480, 270);
-            resized.Save(thumbnail, ImageFormat.Jpeg);
-            return thumbnail;
-        }
-        catch
-        {
-            return imagePath;
-        }
-    }
-
-    private string? GetVideoThumbnail(string videoPath)
-    {
-        try
-        {
-            var thumbnail = GetCachedThumbnailPath(videoPath);
-            var source = new FileInfo(videoPath);
-            var cached = new FileInfo(thumbnail);
-            return cached.Exists && cached.LastWriteTimeUtc >= source.LastWriteTimeUtc
-                ? thumbnail
+            var cached = new FileInfo(cachedThumbnailPath);
+            return cached.Exists && cached.LastWriteTimeUtc >= sourceTimeUtc
+                ? cachedThumbnailPath
                 : null;
         }
         catch
@@ -268,31 +687,30 @@ public sealed class WallpaperLibrary
         }
     }
 
-    private string? GetWebThumbnail(string webPath)
+    private static string? ResolveWebThumbnail(string cachedThumbnailPath, DateTime sourceTimeUtc, string? url)
     {
         try
         {
-            var thumbnail = GetCachedThumbnailPath(webPath);
-            if (!File.Exists(thumbnail))
+            var cached = new FileInfo(cachedThumbnailPath);
+            if (!cached.Exists)
             {
                 return null;
             }
 
-            var sourceTime = File.GetLastWriteTimeUtc(webPath);
-            var url = ReadWebUrl(webPath);
+            var compareTime = sourceTimeUtc;
             if (!string.IsNullOrWhiteSpace(url) &&
                 Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                 uri.IsFile &&
                 File.Exists(uri.LocalPath))
             {
                 var pageTime = File.GetLastWriteTimeUtc(uri.LocalPath);
-                if (pageTime > sourceTime)
+                if (pageTime > compareTime)
                 {
-                    sourceTime = pageTime;
+                    compareTime = pageTime;
                 }
             }
 
-            return File.GetLastWriteTimeUtc(thumbnail) >= sourceTime ? thumbnail : null;
+            return cached.LastWriteTimeUtc >= compareTime ? cachedThumbnailPath : null;
         }
         catch
         {
@@ -415,7 +833,7 @@ public sealed class WallpaperLibrary
                 {
                     using var image = RenderGradientWallpaper(start, end, glow);
                     image.Save(path, ImageFormat.Jpeg);
-                    GetOrCreateThumbnail(path);
+                    WriteImageThumbnail(path, GetCachedThumbnailPath(path));
                 }
                 catch
                 {
@@ -501,6 +919,25 @@ public sealed class WallpaperLibrary
         graphics.DrawImage(image, 0, 0, width, height);
         return bitmap;
     }
+
+    private sealed class CatalogEntry
+    {
+        public required string Path { get; init; }
+        public required WallpaperType Type { get; init; }
+        public required long Length { get; init; }
+        public required DateTime LastWriteTimeUtc { get; init; }
+        public required string CachedThumbnailPath { get; init; }
+        public string? WebUrl { get; init; }
+        public string? WebName { get; init; }
+        public required WallpaperInfo Info { get; set; }
+    }
+
+    private sealed record ThumbnailWork(
+        string Key,
+        string ImagePath,
+        string CachedThumbnailPath,
+        long Length,
+        DateTime LastWriteTimeUtc);
 
     [Flags]
     private enum SIIGBF

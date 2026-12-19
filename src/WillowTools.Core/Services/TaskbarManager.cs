@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Extensions.Logging;
 using WillowTools.Common.Services;
 using WillowTools.Core.Native;
@@ -541,9 +540,7 @@ public class TaskbarManager : ITaskbarManager, IDisposable
 
         NativeMethods.EnumWindows((hwnd, _) =>
         {
-            var className = new StringBuilder(64);
-            NativeMethods.GetClassName(hwnd, className, className.Capacity);
-            if (className.ToString().Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
+            if (NativeMethods.GetClassName(hwnd).Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
             {
                 result.Add(hwnd);
             }
@@ -630,7 +627,7 @@ public class TaskbarManager : ITaskbarManager, IDisposable
     {
         try
         {
-            var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+            var settings = _settingsService.CurrentSettings;
             lock (_sync)
             {
                 _enabled = settings.Taskbar.Enabled;

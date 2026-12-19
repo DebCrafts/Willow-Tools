@@ -19,6 +19,50 @@ public sealed partial class HomePage : Page
     public HomePage()
     {
         InitializeComponent();
+
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
+        UpdateResponsiveLayout();
+    }
+
+    // Cache layout state to avoid redundant work on every resize frame
+    private bool _lastNarrow;
+    private bool _lastStackedActions;
+
+    private void UpdateResponsiveLayout()
+    {
+        var narrow = ActualWidth < 620;
+        var stackedActions = ActualWidth < 520;
+
+        if (narrow == _lastNarrow && stackedActions == _lastStackedActions)
+        {
+            return;
+        }
+
+        _lastNarrow = narrow;
+        _lastStackedActions = stackedActions;
+
+        StatsGrid.ColumnSpacing = narrow ? 0 : 14;
+        StatsGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+        StatsGrid.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        StatsGrid.ColumnDefinitions[2].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+
+        Grid.SetRow(WidgetsStat, narrow ? 1 : 0);
+        Grid.SetColumn(WidgetsStat, narrow ? 0 : 1);
+        Grid.SetRow(TaskbarStat, narrow ? 2 : 0);
+        Grid.SetColumn(TaskbarStat, narrow ? 0 : 2);
+
+        HomeColumnsGrid.ColumnSpacing = narrow ? 0 : 14;
+        HomeColumnsGrid.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 1.25, GridUnitType.Star);
+        HomeColumnsGrid.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+
+        Grid.SetRow(QuickActionsCard, narrow ? 1 : 0);
+        Grid.SetColumn(QuickActionsCard, narrow ? 0 : 1);
+
+        HeroActions.Orientation = stackedActions ? Orientation.Vertical : Orientation.Horizontal;
+        foreach (var button in HeroActions.Children.OfType<Button>())
+        {
+            button.HorizontalAlignment = stackedActions ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        }
     }
 
     protected override async void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -31,10 +75,18 @@ public sealed partial class HomePage : Page
     {
         try
         {
-            var displays = await _client.GetDisplaysAsync();
-            var wallpapers = await _client.GetWallpapersAsync();
-            var widgets = await _client.GetWidgetsAsync();
-            var taskbar = await _client.GetTaskbarStateAsync();
+            // Run independent RPCs in parallel
+            var displaysTask = _client.GetDisplaysAsync();
+            var wallpapersTask = _client.GetWallpapersAsync();
+            var widgetsTask = _client.GetWidgetsAsync();
+            var taskbarTask = _client.GetTaskbarStateAsync();
+
+            await Task.WhenAll(displaysTask, wallpapersTask, widgetsTask, taskbarTask);
+
+            var displays = displaysTask.Result;
+            var wallpapers = wallpapersTask.Result;
+            var widgets = widgetsTask.Result;
+            var taskbar = taskbarTask.Result;
 
             OfflineBar.IsOpen = false;
 

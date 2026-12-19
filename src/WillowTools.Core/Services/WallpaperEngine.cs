@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using WillowTools.Common.Services;
 using WillowTools.Core.Native;
+using WillowTools.Core.Storage;
 using WillowTools.Core.Wallpaper;
 
 namespace WillowTools.Core.Services;
@@ -18,11 +19,15 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
     private readonly ILogger<WallpaperEngine> _logger;
     private readonly Dictionary<int, WallpaperInfo> _active = new();
     private readonly Dictionary<int, LiveWallpaperWindow> _liveWindows = new();
-    private readonly string _statePath;
+    private readonly Dictionary<string, Dictionary<string, string>> _adjustments =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly JsonStore<WallpaperStateFile> _stateStore;
+    private readonly JsonStore<Dictionary<string, Dictionary<string, string>>> _adjustmentsStore;
     private readonly object _sync = new();
     private int _maxFps = 60;
     private bool _hardwareAcceleration = true;
     private bool _restored;
+    private bool _desktopChanged;
 
     public event EventHandler<WallpaperChangedEventArgs>? WallpaperChanged;
 #pragma warning disable CS0067
@@ -46,12 +51,21 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         _library = library;
         _logger = logger;
 
-        _statePath = Path.Combine(
+        var appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "WillowTools",
-            "active-wallpapers.json");
+            "WillowTools");
 
-        var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+        _stateStore = new JsonStore<WallpaperStateFile>(
+            Path.Combine(appData, "active-wallpapers.json"),
+            onLoadError: ex => _logger.LogWarning(ex, "Could not restore the previous wallpaper state"),
+            onSaveError: ex => _logger.LogDebug(ex, "Could not persist wallpaper state"));
+        _adjustmentsStore = new JsonStore<Dictionary<string, Dictionary<string, string>>>(
+            Path.Combine(appData, "wallpaper-settings.json"),
+            onLoadError: ex => _logger.LogWarning(ex, "Could not load wallpaper adjustments"),
+            onSaveError: ex => _logger.LogDebug(ex, "Could not persist wallpaper adjustments"));
+        LoadAdjustments();
+
+        var settings = _settingsService.CurrentSettings;
         _maxFps = settings.MaxFps;
         _hardwareAcceleration = settings.HardwareAcceleration;
 
@@ -59,27 +73,40 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         _settingsService.SettingsChanged += OnSettingsChanged;
     }
 
-    public Task<IReadOnlyList<WallpaperInfo>> GetWallpapersAsync()
+    public async Task<IReadOnlyList<WallpaperInfo>> GetWallpapersAsync()
     {
-        var wallpapers = _library.Scan()
-            .Select(w =>
+        var catalog = await _library.ScanAsync().ConfigureAwait(false);
+        List<WallpaperInfo> wallpapers;
+        lock (_sync)
+        {
+            var activeById = new Dictionary<string, WallpaperInfo>(StringComparer.Ordinal);
+            foreach (var active in _active.Values)
             {
-                lock (_sync)
+                activeById.TryAdd(active.Id, active);
+            }
+
+            wallpapers = new List<WallpaperInfo>(catalog.Count);
+            foreach (var w in catalog)
+            {
+                var decorated = activeById.TryGetValue(w.Id, out var active)
+                    ? w with { IsActive = true, MonitorIndex = active.MonitorIndex }
+                    : w;
+
+                if (_adjustments.TryGetValue(w.Id, out var adjustment))
                 {
-                    var active = _active.Values.FirstOrDefault(a => a.Id == w.Id);
-                    return active == null
-                        ? w
-                        : w with { IsActive = true, MonitorIndex = active.MonitorIndex };
+                    decorated = decorated with { Properties = WallpaperAdjustments.Merge(decorated.Properties, adjustment) };
                 }
-            })
-            .ToList();
+
+                wallpapers.Add(decorated);
+            }
+        }
 
         // Web previews are captured in the background. The first library
         // refresh gets the glyph fallback; subsequent refreshes pick up the
         // cached snapshot without blocking the dashboard.
         _previewService.QueueMissing(wallpapers);
 
-        return Task.FromResult<IReadOnlyList<WallpaperInfo>>(wallpapers.AsReadOnly());
+        return wallpapers.AsReadOnly();
     }
 
     /// <summary>
@@ -115,21 +142,24 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         {
             CloseLiveWindow(monitorIndex);
 
-            var propertiesCopy = properties != null
-                ? new Dictionary<string, string>(properties)
-                : new Dictionary<string, string>();
+            if (properties != null)
+            {
+                RememberAdjustments(wallpaperId, properties);
+            }
 
             var applied = wallpaper with
             {
                 MonitorIndex = monitorIndex,
                 IsActive = true,
-                Properties = propertiesCopy.Count > 0 ? propertiesCopy : wallpaper.Properties
+                Properties = MergeProperties(wallpaper, properties)
             };
 
+            var desktopChanged = false;
             if (wallpaper.Path.StartsWith("color:", StringComparison.OrdinalIgnoreCase))
             {
                 var color = wallpaper.Path["color:".Length..];
                 _desktopWallpaper.SetSolidColor(color);
+                desktopChanged = true;
             }
             else if (wallpaper.Type == WallpaperType.Image)
             {
@@ -137,6 +167,8 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                 {
                     return OperationResult.Fail("Windows rejected the wallpaper change.");
                 }
+
+                desktopChanged = true;
             }
             else
             {
@@ -146,14 +178,16 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                     var window = new LiveWallpaperWindow(_logger);
                     await window.LoadAsync(applied, monitorIndex, bounds, _maxFps, _hardwareAcceleration);
 
-                    if (!_playbackService.IsPlaying(monitorIndex))
-                    {
-                        window.Pause();
-                    }
-
                     lock (_sync)
                     {
                         _liveWindows[monitorIndex] = window;
+                    }
+
+                    UpdateLiveWindowCount();
+
+                    if (!_playbackService.IsPlaying(monitorIndex))
+                    {
+                        window.Pause();
                     }
                 });
 
@@ -166,6 +200,10 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
             lock (_sync)
             {
                 _active[monitorIndex] = applied;
+                if (desktopChanged)
+                {
+                    _desktopChanged = true;
+                }
             }
 
             SaveState();
@@ -180,7 +218,93 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         }
     }
 
-    public async Task<OperationResult> CloseWallpaperAsync(int monitorIndex)
+    /// <summary>
+    /// Stores appearance adjustments for a wallpaper and pushes them to any
+    /// live window that is currently showing it. The wallpaper keeps playing;
+    /// only the CSS filter and playback speed change.
+    /// </summary>
+    public async Task<OperationResult> UpdateWallpaperSettingsAsync(
+        string wallpaperId,
+        int monitorIndex,
+        IReadOnlyDictionary<string, string> properties)
+    {
+        var wallpaper = _library.Find(wallpaperId);
+        if (wallpaper == null)
+        {
+            return OperationResult.Fail($"Wallpaper not found: {wallpaperId}");
+        }
+
+        var adjustments = WallpaperAdjustments.Extract(properties);
+        Dictionary<string, string> effective;
+        List<LiveWallpaperWindow> windows = new();
+        WallpaperInfo? applied = null;
+
+        lock (_sync)
+        {
+            if (adjustments.Count == 0)
+            {
+                _adjustments.Remove(wallpaperId);
+            }
+            else
+            {
+                _adjustments[wallpaperId] = adjustments;
+            }
+
+            effective = WallpaperAdjustments.Merge(wallpaper.Properties, adjustments);
+
+            foreach (var pair in _active.ToList())
+            {
+                if (!pair.Value.Id.Equals(wallpaperId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                applied = pair.Value with { Properties = effective };
+                _active[pair.Key] = applied;
+            }
+
+            foreach (var window in _liveWindows.Values)
+            {
+                if (window.Wallpaper?.Id.Equals(wallpaperId, StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    windows.Add(window);
+                }
+            }
+        }
+
+        SaveAdjustments();
+        SaveState();
+
+        if (windows.Count > 0)
+        {
+            var error = await RunOnUiThreadAsync(() =>
+            {
+                foreach (var window in windows)
+                {
+                    window.ApplySettings(effective);
+                }
+
+                return Task.CompletedTask;
+            });
+
+            if (error != null)
+            {
+                return OperationResult.Fail(error.Message);
+            }
+        }
+
+        if (applied != null)
+        {
+            WallpaperChanged?.Invoke(this, new WallpaperChangedEventArgs(
+                applied,
+                applied.MonitorIndex,
+                WallpaperChangeReason.UserAction));
+        }
+
+        return OperationResult.Ok($"{wallpaper.Name} settings saved");
+    }
+
+    public Task<OperationResult> CloseWallpaperAsync(int monitorIndex)
     {
         try
         {
@@ -189,8 +313,9 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
             lock (_sync)
             {
                 _active.Remove(monitorIndex);
-                if (_active.Count == 0)
+                if (_active.Count == 0 && _desktopChanged)
                 {
+                    _desktopChanged = false;
                     _desktopWallpaper.RestoreOriginal();
                 }
             }
@@ -208,21 +333,94 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                 monitorIndex,
                 WallpaperChangeReason.UserAction));
 
-            return await Task.FromResult(OperationResult.Ok($"Wallpaper closed on monitor {monitorIndex + 1}"));
+            return Task.FromResult(OperationResult.Ok($"Wallpaper closed on monitor {monitorIndex + 1}"));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to close wallpaper on monitor {Monitor}", monitorIndex);
-            return OperationResult.Fail(ex.Message);
+            return Task.FromResult(OperationResult.Fail(ex.Message));
         }
     }
 
-    public Task<OperationResult> PreviewWallpaperAsync(string wallpaperId, int width, int height)
+    public async Task<OperationResult> DeleteWallpaperAsync(string wallpaperId)
     {
-        var wallpaper = _library.Find(wallpaperId);
-        return Task.FromResult(wallpaper == null
-            ? OperationResult.Fail($"Wallpaper not found: {wallpaperId}")
-            : OperationResult.Ok("Preview available in the library"));
+        try
+        {
+            var wallpaper = _library.Find(wallpaperId);
+            if (wallpaper == null)
+            {
+                return OperationResult.Fail("That wallpaper is no longer in the library.");
+            }
+
+            if (wallpaper.Properties.ContainsKey("solid") ||
+                wallpaper.Path.StartsWith("color:", StringComparison.OrdinalIgnoreCase))
+            {
+                return OperationResult.Fail("Built-in solid colours can't be deleted.");
+            }
+
+            var libraryRoot = Path.GetFullPath(_library.LibraryPath)
+                .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var sourcePath = Path.GetFullPath(wallpaper.Path);
+            if (!sourcePath.StartsWith(libraryRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return OperationResult.Fail("Only wallpapers in the Willow library can be deleted.");
+            }
+
+            List<int> monitors;
+            lock (_sync)
+            {
+                monitors = _active
+                    .Where(pair => pair.Value.Id.Equals(wallpaperId, StringComparison.OrdinalIgnoreCase))
+                    .Select(pair => pair.Key)
+                    .ToList();
+            }
+
+            foreach (var monitor in monitors)
+            {
+                await CloseWallpaperAsync(monitor);
+            }
+
+            // A closing live window can hold the file for a moment.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Delete(sourcePath);
+                    break;
+                }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 4)
+                {
+                    await Task.Delay(150);
+                }
+            }
+
+            try
+            {
+                var thumbnail = _library.GetCachedThumbnailPath(sourcePath);
+                if (File.Exists(thumbnail))
+                {
+                    File.Delete(thumbnail);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not delete the cached thumbnail for {Path}", sourcePath);
+            }
+
+            lock (_sync)
+            {
+                _adjustments.Remove(wallpaperId);
+            }
+
+            _library.Invalidate();
+            SaveAdjustments();
+            return OperationResult.Ok($"{wallpaper.Name} deleted");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to delete wallpaper {WallpaperId}", wallpaperId);
+            return OperationResult.Fail(ex.Message);
+        }
     }
 
     /// <summary>
@@ -239,24 +437,20 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
 
         try
         {
-            if (!File.Exists(_statePath))
+            var state = _stateStore.Load(new WallpaperStateFile());
+            if (state.Assignments == null)
             {
                 return;
             }
 
-            var json = await File.ReadAllTextAsync(_statePath);
-            var state = JsonSerializer.Deserialize<WallpaperStateFile>(json);
-            if (state?.Assignments == null)
-            {
-                return;
-            }
-
+            IReadOnlyList<WallpaperInfo>? scanned = null;
             foreach (var assignment in state.Assignments.OrderBy(a => a.MonitorIndex))
             {
                 var wallpaper = _library.Find(assignment.WallpaperId);
                 if (wallpaper == null && !string.IsNullOrEmpty(assignment.Path))
                 {
-                    wallpaper = _library.Scan().FirstOrDefault(w => w.Path == assignment.Path);
+                    scanned ??= await _library.ScanAsync().ConfigureAwait(false);
+                    wallpaper = scanned.FirstOrDefault(w => w.Path == assignment.Path);
                 }
 
                 if (wallpaper == null)
@@ -264,7 +458,7 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                     continue;
                 }
 
-                await SetWallpaperAsync(wallpaper.Id, assignment.MonitorIndex);
+                await SetWallpaperAsync(wallpaper.Id, assignment.MonitorIndex).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -289,7 +483,21 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
             CloseWindow(window);
         }
 
+        _playbackService.SetLiveWallpaperCount(0);
+        _stateStore.Dispose();
+        _adjustmentsStore.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    private void UpdateLiveWindowCount()
+    {
+        int count;
+        lock (_sync)
+        {
+            count = _liveWindows.Count;
+        }
+
+        _playbackService.SetLiveWallpaperCount(count);
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs e)
@@ -299,7 +507,7 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
             return;
         }
 
-        var settings = _settingsService.GetSettingsAsync().GetAwaiter().GetResult();
+        var settings = _settingsService.CurrentSettings;
         _maxFps = settings.MaxFps;
         _hardwareAcceleration = settings.HardwareAcceleration;
 
@@ -363,6 +571,7 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         if (window != null)
         {
             CloseWindow(window);
+            UpdateLiveWindowCount();
         }
     }
 
@@ -458,6 +667,91 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
         }).Task.Unwrap();
     }
 
+    private Dictionary<string, string> MergeProperties(
+        WallpaperInfo wallpaper,
+        IReadOnlyDictionary<string, string>? requestProperties)
+    {
+        Dictionary<string, string> stored;
+        lock (_sync)
+        {
+            stored = _adjustments.TryGetValue(wallpaper.Id, out var current)
+                ? new Dictionary<string, string>(current, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var merged = WallpaperAdjustments.Merge(wallpaper.Properties, stored);
+        if (requestProperties != null)
+        {
+            foreach (var pair in requestProperties)
+            {
+                if (!WallpaperAdjustments.IsAdjustmentKey(pair.Key) &&
+                    !string.IsNullOrWhiteSpace(pair.Value))
+                {
+                    merged[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        return merged;
+    }
+
+    private void RememberAdjustments(string wallpaperId, IReadOnlyDictionary<string, string> properties)
+    {
+        var adjustments = WallpaperAdjustments.Extract(properties);
+        lock (_sync)
+        {
+            if (adjustments.Count == 0)
+            {
+                _adjustments.Remove(wallpaperId);
+            }
+            else
+            {
+                _adjustments[wallpaperId] = adjustments;
+            }
+        }
+
+        SaveAdjustments();
+    }
+
+    private void LoadAdjustments()
+    {
+        var stored = _adjustmentsStore.Load(new Dictionary<string, Dictionary<string, string>>());
+        try
+        {
+            lock (_sync)
+            {
+                _adjustments.Clear();
+                foreach (var pair in stored)
+                {
+                    var adjustment = WallpaperAdjustments.Extract(pair.Value);
+                    if (adjustment.Count > 0)
+                    {
+                        _adjustments[pair.Key] = adjustment;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not load wallpaper adjustments");
+        }
+    }
+
+    private void SaveAdjustments()
+    {
+        try
+        {
+            lock (_sync)
+            {
+                _adjustmentsStore.Save(_adjustments);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not persist wallpaper adjustments");
+        }
+    }
+
     private void SaveState()
     {
         try
@@ -478,8 +772,7 @@ public class WallpaperEngine : IWallpaperEngine, IDisposable
                 };
             }
 
-            var json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_statePath, json);
+            _stateStore.Save(state);
         }
         catch (Exception ex)
         {

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using WillowTools.Common.Services;
+using WillowTools.Core.Storage;
 
 namespace WillowTools.Core.Services;
 
@@ -25,10 +26,10 @@ public sealed class ProfileService : IProfileService, IDisposable
     private readonly ITaskbarManager _taskbarManager;
     private readonly IDisplayManager _displayManager;
     private readonly ILogger<ProfileService> _logger;
-    private readonly string _storePath;
+    private readonly JsonStore<ProfileStore> _storeFile;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, string> _lastRuns = new();
-    private readonly System.Threading.Timer _scheduler;
+    private System.Threading.Timer? _scheduler;
     private ProfileStore _store = new();
     private bool _applying;
     private bool _disposed;
@@ -48,13 +49,21 @@ public sealed class ProfileService : IProfileService, IDisposable
         _displayManager = displayManager;
         _logger = logger;
 
-        _storePath = Path.Combine(
+        var storePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "WillowTools",
             "profiles.json");
 
+        _storeFile = new JsonStore<ProfileStore>(
+            storePath,
+            JsonOptions,
+            ex => _logger.LogWarning(ex, "Could not read saved profiles"),
+            ex => _logger.LogWarning(ex, "Could not persist profiles"));
+
         LoadStore();
-        _scheduler = new System.Threading.Timer(_ => Tick(), null, TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(20));
+        
+        // Schedule timer only runs when there are enabled schedule entries
+        UpdateSchedulerTimer();
     }
 
     public event EventHandler? ProfilesChanged;
@@ -301,6 +310,13 @@ public sealed class ProfileService : IProfileService, IDisposable
             }
         }
 
+        // Prune _lastRuns for deleted profile's schedule entries
+        var scheduleIds = _store.Schedule.Select(e => e.Id).ToHashSet();
+        foreach (var key in _lastRuns.Keys.Where(k => !scheduleIds.Contains(k)).ToList())
+        {
+            _lastRuns.Remove(key);
+        }
+
         SaveStore();
         ProfilesChanged?.Invoke(this, EventArgs.Empty);
         return Task.FromResult(OperationResult.Ok("Profile deleted."));
@@ -371,13 +387,41 @@ public sealed class ProfileService : IProfileService, IDisposable
         }
 
         _disposed = true;
-        _scheduler.Dispose();
+        _scheduler?.Dispose();
+        _storeFile.Dispose();
         _gate.Dispose();
+    }
+
+    private void UpdateSchedulerTimer()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_store)
+        {
+            var hasEnabled = _store.Schedule.Any(entry => entry.Enabled);
+            if (hasEnabled)
+            {
+                // Start timer if not running
+                if (_scheduler == null)
+                {
+                    _scheduler = new System.Threading.Timer(_ => Tick(), null, TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(20));
+                }
+            }
+            else
+            {
+                // Stop timer if no enabled entries
+                _scheduler?.Dispose();
+                _scheduler = null;
+            }
+        }
     }
 
     private void Tick()
     {
-        if (_disposed || _applying)
+        if (_disposed || _applying || _scheduler == null)
         {
             return;
         }
@@ -385,13 +429,16 @@ public sealed class ProfileService : IProfileService, IDisposable
         try
         {
             var now = DateTime.Now;
+            // Use integer minute bucket instead of string formatting
+            var minuteBucket = now.Hour * 60 + now.Minute;
             var stamp = now.ToString("yyyyMMddHHmm");
+            
             List<StoredScheduleEntry> due;
             lock (_store)
             {
                 due = _store.Schedule
                     .Where(entry => entry.Enabled)
-                    .Where(entry => entry.Time == now.ToString("HH:mm"))
+                    .Where(entry => ParseTimeToMinutes(entry.Time) == minuteBucket)
                     .Where(entry => MatchesDay(entry.Days, now.DayOfWeek))
                     .Where(entry => !_lastRuns.TryGetValue(entry.Id, out var last) || last != stamp)
                     .ToList();
@@ -412,13 +459,26 @@ public sealed class ProfileService : IProfileService, IDisposable
         }
     }
 
+    private static int ParseTimeToMinutes(string time)
+    {
+        if (TimeSpan.TryParse(time, out var ts))
+        {
+            return ts.Hours * 60 + ts.Minutes;
+        }
+        return -1;
+    }
+
     private async Task ApplyDueAsync(List<StoredScheduleEntry> due, string stamp)
     {
         try
         {
             foreach (var entry in due)
             {
-                _lastRuns[entry.Id] = stamp;
+                lock (_store)
+                {
+                    _lastRuns[entry.Id] = stamp;
+                }
+
                 var result = await ApplyProfileAsync(entry.ProfileId);
                 if (!result.Success)
                 {
@@ -470,15 +530,9 @@ public sealed class ProfileService : IProfileService, IDisposable
 
     private void LoadStore()
     {
+        _store = _storeFile.Load(new ProfileStore());
         try
         {
-            if (!File.Exists(_storePath))
-            {
-                return;
-            }
-
-            var json = File.ReadAllText(_storePath);
-            _store = JsonSerializer.Deserialize<ProfileStore>(json, JsonOptions) ?? new ProfileStore();
             foreach (var profile in _store.Profiles)
             {
                 if (string.IsNullOrWhiteSpace(profile.Id))
@@ -496,21 +550,11 @@ public sealed class ProfileService : IProfileService, IDisposable
 
     private void SaveStore()
     {
-        try
+        lock (_store)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
-            string json;
-            lock (_store)
-            {
-                json = JsonSerializer.Serialize(_store, JsonOptions);
-            }
-
-            File.WriteAllText(_storePath, json);
+            _storeFile.Save(_store);
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not persist profiles");
-        }
+        UpdateSchedulerTimer();
     }
 
     private sealed class ProfileStore

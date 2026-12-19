@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,12 +25,6 @@ public sealed class LiveWallpaperWindow : IDisposable
     private const int WS_CLIPSIBLINGS = 0x04000000;
     private const int WS_CLIPCHILDREN = 0x02000000;
     private const int WS_POPUP = unchecked((int)0x80000000);
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const uint SWP_NOSIZE = 0x0001;
-    private const uint SWP_NOMOVE = 0x0002;
-    private const uint SWP_NOACTIVATE = 0x0010;
-    private const uint SWP_SHOWWINDOW = 0x0040;
 
     private static readonly SemaphoreSlim EnvironmentGate = new(1, 1);
     private static CoreWebView2Environment? _environment;
@@ -43,6 +38,8 @@ public sealed class LiveWallpaperWindow : IDisposable
     private bool _hardwareAcceleration = true;
     private bool _paused;
     private bool _disposed;
+    private Dictionary<string, string> _appliedProperties =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public LiveWallpaperWindow(ILogger logger)
     {
@@ -72,6 +69,9 @@ public sealed class LiveWallpaperWindow : IDisposable
         _bounds = bounds;
         _maxFps = Math.Max(0, maxFps);
         _hardwareAcceleration = hardwareAcceleration;
+        _appliedProperties = new Dictionary<string, string>(
+            wallpaper.Properties,
+            StringComparer.OrdinalIgnoreCase);
 
         var layout = DesktopWorker.Resolve();
         CreateHost(layout);
@@ -89,6 +89,34 @@ public sealed class LiveWallpaperWindow : IDisposable
             "Live wallpaper frame cap set to {MaxFps} fps on monitor {Monitor}",
             _maxFps == 0 ? "unlimited" : _maxFps,
             MonitorIndex + 1);
+    }
+
+    /// <summary>
+    /// Applies brightness, contrast, saturation, hue, zoom, playback speed and volume
+    /// without reloading the wallpaper surface.
+    /// </summary>
+    public void ApplySettings(IReadOnlyDictionary<string, string> properties)
+    {
+        _appliedProperties = new Dictionary<string, string>(
+            properties,
+            StringComparer.OrdinalIgnoreCase);
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            filter = WallpaperAdjustments.BuildCssFilter(properties),
+            zoom = Math.Clamp(WallpaperAdjustments.GetInt(properties, WallpaperAdjustments.ZoomKey, 100), 25, 300) / 100.0,
+            speed = Math.Clamp(WallpaperAdjustments.GetInt(properties, WallpaperAdjustments.SpeedKey, 100), 25, 300) / 100.0,
+            volume = Math.Clamp(WallpaperAdjustments.GetInt(properties, WallpaperAdjustments.VolumeKey, 0), 0, 100) / 100.0
+        });
+
+        ExecuteScript(
+            "(() => { const v = " + payload + "; " +
+            "const media = document.getElementById('media'); " +
+            "if (media) { media.style.filter = v.filter; media.style.transform = v.zoom === 1 ? '' : 'scale(' + v.zoom + ')'; " +
+            "if (media.tagName === 'VIDEO') { try { media.playbackRate = v.speed; media.volume = v.volume; media.muted = v.volume === 0; } catch (e) {} } } " +
+            "else { document.documentElement.style.filter = v.filter; document.body.style.zoom = v.zoom; " +
+            "document.querySelectorAll('video').forEach(video => { try { video.playbackRate = v.speed; video.volume = v.volume; video.muted = v.volume === 0; } catch (e) {} }); } " +
+            "window.__willowFilter = v.filter; })();");
     }
 
     public void Pause()
@@ -138,7 +166,7 @@ public sealed class LiveWallpaperWindow : IDisposable
         {
             ParentWindow = parent,
             WindowStyle = style,
-            ExtendedWindowStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            ExtendedWindowStyle = OverlayWindowHelper.ExtendedOverlayStyle,
             PositionX = 0,
             PositionY = 0,
             Width = Math.Max(1, _bounds.Width),
@@ -223,6 +251,8 @@ public sealed class LiveWallpaperWindow : IDisposable
 
             ExecuteScript(
                 $"(() => {{ if (window.__willowSetFps) window.__willowSetFps({_maxFps}); if (window.__willowSetPaused) window.__willowSetPaused({(_paused ? "true" : "false")}); if ({(_paused ? "true" : "false")} && typeof window.willowPause === 'function') {{ try {{ window.willowPause(); }} catch (e) {{}} }} }})();");
+
+            ApplySettings(_appliedProperties);
         };
 
         core.SetVirtualHostNameToFolderMapping(
@@ -344,7 +374,10 @@ public sealed class LiveWallpaperWindow : IDisposable
 
         if (wallpaper.Type == WallpaperType.Web)
         {
-            var url = WallpaperLibrary.ReadWebUrl(wallpaper.Path);
+            var url = wallpaper.Properties.TryGetValue("url", out var cachedUrl) &&
+                      !string.IsNullOrWhiteSpace(cachedUrl)
+                ? cachedUrl
+                : WallpaperLibrary.ReadWebUrl(wallpaper.Path);
             if (string.IsNullOrWhiteSpace(url))
             {
                 throw new InvalidOperationException("The web wallpaper does not contain a URL.");
@@ -439,7 +472,7 @@ public sealed class LiveWallpaperWindow : IDisposable
 
         var (originX, originY) = DesktopWorker.GetOrigin(parent);
         var insertAfter = layout.IsRaised ? layout.DefView : IntPtr.Zero;
-        var flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        var flags = NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW;
 
         NativeMethods.SetWindowPos(
             handle,
@@ -464,7 +497,7 @@ public sealed class LiveWallpaperWindow : IDisposable
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
             }
         }
     }
@@ -619,10 +652,23 @@ public sealed class LiveWallpaperWindow : IDisposable
                   media = document.createElement('video');
                   media.autoplay = true;
                   media.loop = true;
-                  media.muted = true;
                   media.playsInline = true;
                   media.preload = 'auto';
                   media.src = src;
+                  // Default volume: 0 (muted) unless user has set a preference
+                  try {
+                    const saved = Number(sessionStorage.getItem('willow.volume'));
+                    if (Number.isFinite(saved) && saved >= 0 && saved <= 1) {
+                      media.volume = saved;
+                      media.muted = saved === 0;
+                    } else {
+                      media.volume = 0;
+                      media.muted = true;
+                    }
+                  } catch (e) {
+                    media.volume = 0;
+                    media.muted = true;
+                  }
                 } else if (type === 'image' && src) {
                   media = document.createElement('img');
                   media.decoding = 'async';
@@ -640,6 +686,17 @@ public sealed class LiveWallpaperWindow : IDisposable
                   }
                 }
 
+                window.willowSetVolume = function (vol) {
+                  const v = Math.max(0, Math.min(1, Number(vol) || 0));
+                  document.querySelectorAll('video').forEach(function (video) {
+                    try {
+                      video.volume = v;
+                      video.muted = v === 0;
+                    } catch (e) {}
+                  });
+                  try { sessionStorage.setItem('willow.volume', String(v)); } catch (e) {}
+                };
+
                 window.willowPause = function () {
                   document.querySelectorAll('video').forEach(function (video) {
                     try { video.pause(); } catch (e) {}
@@ -656,6 +713,7 @@ public sealed class LiveWallpaperWindow : IDisposable
                   // swap it for the cached first frame while paused.
                   if (type === 'image' && still && media) {
                     document.body.style.background = '#000 url("' + still + '") center / cover no-repeat';
+                    document.body.style.filter = window.__willowFilter || '';
                     media.style.visibility = 'hidden';
                   }
                 };
@@ -666,6 +724,7 @@ public sealed class LiveWallpaperWindow : IDisposable
                   });
                   document.getElementById('willow-pause-style')?.remove();
                   document.body.style.background = '#000';
+                  document.body.style.filter = '';
                   if (media) { media.style.visibility = 'visible'; }
                 };
               })();

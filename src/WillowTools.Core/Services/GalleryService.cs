@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using WillowTools.Common.Services;
@@ -15,6 +16,10 @@ public sealed class GalleryService : IGalleryService, IDisposable
 {
     private const string RemoteCatalogUrl =
         "https://raw.githubusercontent.com/DebCrafts/Willow-Tools/master/gallery/catalog.json";
+
+    private static readonly JsonSerializerOptions MetadataOptions = new() { WriteIndented = true };
+    private static readonly char[] InvalidFileNameCharsArray = Path.GetInvalidFileNameChars();
+    private static readonly HashSet<char> InvalidFileNameChars = new(InvalidFileNameCharsArray);
 
     private readonly WallpaperLibrary _library;
     private readonly IWidgetHostService _widgetHostService;
@@ -37,11 +42,16 @@ public sealed class GalleryService : IGalleryService, IDisposable
 
     public async Task<IReadOnlyList<GalleryItem>> GetItemsAsync()
     {
-        var catalog = await GetCatalogAsync();
-        var installedWallpapers = _library.Scan()
+        var catalogTask = GetCatalogAsync();
+        var wallpapersTask = _library.ScanAsync();
+        var widgetsTask = _widgetHostService.GetWidgetsAsync();
+        await Task.WhenAll(catalogTask, wallpapersTask, widgetsTask).ConfigureAwait(false);
+
+        var catalog = await catalogTask.ConfigureAwait(false);
+        var installedWallpapers = (await wallpapersTask.ConfigureAwait(false))
             .Select(w => w.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var installedWidgets = (await _widgetHostService.GetWidgetsAsync())
+        var installedWidgets = (await widgetsTask.ConfigureAwait(false))
             .Select(w => w.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -109,6 +119,7 @@ public sealed class GalleryService : IGalleryService, IDisposable
                 {
                     var target = Path.Combine(_library.LibraryPath, name + extension);
                     await File.WriteAllBytesAsync(target, bytes);
+                    _library.Invalidate();
                     _logger.LogInformation("Installed gallery wallpaper {Name} from {Url}", item.Name, item.DownloadUrl);
                     return OperationResult.Ok($"“{item.Name}” added to your wallpaper library.");
                 }
@@ -123,9 +134,10 @@ public sealed class GalleryService : IGalleryService, IDisposable
                 ["name"] = item.Name,
                 ["url"] = new Uri(htmlPath).AbsoluteUri,
                 ["author"] = item.Author
-            }, new JsonSerializerOptions { WriteIndented = true });
+            }, MetadataOptions);
             await File.WriteAllTextAsync(websPath, metadata);
 
+            _library.Invalidate();
             _logger.LogInformation("Installed gallery wallpaper {Name}", item.Name);
             return OperationResult.Ok($"“{item.Name}” added to your wallpaper library.");
         }
@@ -159,7 +171,15 @@ public sealed class GalleryService : IGalleryService, IDisposable
                 "WillowTools",
                 "GalleryCache",
                 Sanitize(item.Name));
-            Directory.CreateDirectory(folder);
+            await Task.Run(() =>
+            {
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, true);
+                }
+
+                Directory.CreateDirectory(folder);
+            }).ConfigureAwait(false);
             var iniPath = Path.Combine(folder, Sanitize(item.Name) + ".ini");
             await File.WriteAllTextAsync(iniPath, iniContent);
 
@@ -197,36 +217,11 @@ public sealed class GalleryService : IGalleryService, IDisposable
             var builtIn = GalleryCatalog.BuiltIn;
             try
             {
-                var json = await _http.GetStringAsync(RemoteCatalogUrl);
+                var json = await _http.GetStringAsync(RemoteCatalogUrl).ConfigureAwait(false);
                 var remote = JsonSerializer.Deserialize<RemoteCatalog>(json);
                 if (remote?.Items is { Count: > 0 })
                 {
-                    var merged = new List<GalleryDefinition>(builtIn);
-                    foreach (var entry in remote.Items)
-                    {
-                        var existing = merged.FirstOrDefault(x => x.Id == entry.Id);
-                        var replacement = new GalleryDefinition
-                        {
-                            Id = entry.Id,
-                            Kind = entry.Kind,
-                            Name = entry.Name,
-                            Author = entry.Author,
-                            Description = entry.Description,
-                            Type = entry.Type,
-                            Accent = entry.Accent,
-                            DownloadUrl = entry.DownloadUrl,
-                            Content = existing?.Content ?? string.Empty
-                        };
-
-                        if (existing != null)
-                        {
-                            merged.Remove(existing);
-                        }
-
-                        merged.Add(replacement);
-                    }
-
-                    _catalog = merged;
+                    _catalog = MergeRemoteCatalog(builtIn, remote.Items);
                     return _catalog;
                 }
             }
@@ -244,15 +239,66 @@ public sealed class GalleryService : IGalleryService, IDisposable
         }
     }
 
-    private static string Sanitize(string name)
+    private static IReadOnlyList<GalleryDefinition> MergeRemoteCatalog(
+        IReadOnlyList<GalleryDefinition> builtIn,
+        IReadOnlyList<RemoteItem> remoteItems)
     {
-        var cleaned = name;
-        foreach (var invalid in Path.GetInvalidFileNameChars())
+        var builtInById = new Dictionary<string, GalleryDefinition>(StringComparer.Ordinal);
+        foreach (var item in builtIn)
         {
-            cleaned = cleaned.Replace(invalid, ' ');
+            builtInById.TryAdd(item.Id, item);
         }
 
-        return cleaned.Trim();
+        var replacements = new Dictionary<string, (int Index, GalleryDefinition Item)>(StringComparer.Ordinal);
+        for (var i = 0; i < remoteItems.Count; i++)
+        {
+            var entry = remoteItems[i];
+            builtInById.TryGetValue(entry.Id, out var existing);
+            replacements[entry.Id] = (i, new GalleryDefinition
+            {
+                Id = entry.Id,
+                Kind = entry.Kind,
+                Name = entry.Name,
+                Author = entry.Author,
+                Description = entry.Description,
+                Type = entry.Type,
+                Accent = entry.Accent,
+                DownloadUrl = entry.DownloadUrl,
+                Content = existing?.Content ?? string.Empty
+            });
+        }
+
+        var merged = new List<GalleryDefinition>(builtIn.Count + replacements.Count);
+        foreach (var item in builtIn)
+        {
+            if (!replacements.ContainsKey(item.Id))
+            {
+                merged.Add(item);
+            }
+        }
+
+        foreach (var replacement in replacements.Values.OrderBy(value => value.Index))
+        {
+            merged.Add(replacement.Item);
+        }
+
+        return merged;
+    }
+
+    private static string Sanitize(string name)
+    {
+        if (name.IndexOfAny(InvalidFileNameCharsArray) < 0)
+        {
+            return name.Trim();
+        }
+
+        var builder = new StringBuilder(name.Length);
+        foreach (var character in name)
+        {
+            builder.Append(InvalidFileNameChars.Contains(character) ? ' ' : character);
+        }
+
+        return builder.ToString().Trim();
     }
 
     private sealed class RemoteCatalog

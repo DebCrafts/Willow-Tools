@@ -20,12 +20,22 @@ public sealed partial class GalleryPage : Page
     private readonly WillowClient _client = ((App)Application.Current).Client;
     private readonly ObservableCollection<GalleryCardItem> _items = new();
     private readonly List<GrpcCommon.GalleryItem> _all = new();
+    private readonly Dictionary<string, GalleryCardItem> _cardsById = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Ui.Debouncer _searchDebouncer;
+    private static readonly object AccentBrushCacheSync = new();
+    private static readonly Dictionary<string, AccentBrushes> AccentBrushCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _loading;
 
     public GalleryPage()
     {
         InitializeComponent();
+        _searchDebouncer = new Ui.Debouncer(TimeSpan.FromMilliseconds(160));
         GalleryGrid.ItemsSource = _items;
+        GalleryGrid.SizeChanged += OnGalleryGridSizeChanged;
+        GalleryGrid.Loaded += OnGalleryGridLoaded;
+        SizeChanged += OnPageSizeChanged;
+        Unloaded += OnPageUnloaded;
+        UpdateHeaderLayout();
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -47,12 +57,14 @@ public sealed partial class GalleryPage : Page
             var gallery = await _client.GetGalleryAsync();
             _all.Clear();
             _all.AddRange(gallery);
+            SyncCards();
             ApplyFilter();
             StatusBar.IsOpen = false;
         }
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+            _cardsById.Clear();
             _items.Clear();
             EmptyPanel.Visibility = Visibility.Visible;
             StatusBar.Severity = InfoBarSeverity.Error;
@@ -70,25 +82,110 @@ public sealed partial class GalleryPage : Page
     private void ApplyFilter()
     {
         var kind = (KindFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
+        var query = GallerySearchBox.Text?.Trim() ?? string.Empty;
         var filtered = _all
             .Where(item => kind == "all" || item.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase))
+            .Where(item => string.IsNullOrWhiteSpace(query) ||
+                           item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                           (item.Author?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                           (item.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             .OrderBy(item => item.Kind)
             .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        _items.Clear();
+        var desired = new List<GalleryCardItem>(filtered.Count);
         foreach (var item in filtered)
         {
-            _items.Add(ToCard(item));
+            if (!_cardsById.TryGetValue(item.Id, out var card))
+            {
+                card = ToCard(item);
+                _cardsById[item.Id] = card;
+            }
+
+            desired.Add(card);
         }
+
+        Ui.SyncItems(_items, desired);
 
         CountText.Text = filtered.Count == 1 ? "1 item" : $"{filtered.Count} items";
         EmptyPanel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DispatcherQueue.TryEnqueue(UpdateCardMetrics);
+    }
+
+    private void SyncCards()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in _all)
+        {
+            seen.Add(item.Id);
+            _cardsById[item.Id] = ToCard(item);
+        }
+
+        if (_cardsById.Count <= seen.Count)
+        {
+            return;
+        }
+
+        List<string>? stale = null;
+        foreach (var id in _cardsById.Keys)
+        {
+            if (!seen.Contains(id))
+            {
+                (stale ??= new List<string>()).Add(id);
+            }
+        }
+
+        if (stale != null)
+        {
+            foreach (var id in stale)
+            {
+                _cardsById.Remove(id);
+            }
+        }
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        _searchDebouncer.Stop();
+    }
+
+    private void OnPageSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateHeaderLayout();
+    }
+
+    private void UpdateHeaderLayout()
+    {
+        var narrow = ActualWidth < 900;
+        var compact = ActualWidth < 620;
+
+        CountText.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        OpenFolderButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        OpenFolderButton.Content = narrow ? "Open folder" : "Open wallpaper folder";
+        OpenFolderButton.Padding = narrow ? new Thickness(12, 8, 12, 8) : new Thickness(14, 8, 14, 8);
+        KindFilter.Width = compact ? 130 : narrow ? 150 : 180;
+        GallerySearchBox.MinWidth = compact ? 130 : narrow ? 140 : 160;
+        GalleryToolbar.ColumnSpacing = compact ? 8 : 12;
+    }
+
+    private void OnGalleryGridLoaded(object sender, RoutedEventArgs e)
+    {
+        UpdateCardMetrics();
+    }
+
+    private void OnGalleryGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateCardMetrics();
+    }
+
+    private void UpdateCardMetrics()
+    {
+        Ui.FitCardColumns(GalleryGrid);
     }
 
     private static GalleryCardItem ToCard(GrpcCommon.GalleryItem item)
     {
-        var accent = ParseColor(item.Accent, Color.FromArgb(255, 143, 203, 161));
+        var brushes = GetAccentBrushes(item.Accent);
         var isWidget = item.Kind.Equals("widget", StringComparison.OrdinalIgnoreCase);
         return new GalleryCardItem
         {
@@ -101,14 +198,49 @@ public sealed partial class GalleryPage : Page
                 ? item.Kind
                 : item.Type.ToUpperInvariant() + " · " + item.Kind,
             Glyph = isWidget ? "\uE8A9" : "\uE91B",
-            AccentBrush = new SolidColorBrush(accent),
-            HeaderBrush = new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)),
-            CardBorderBrush = new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)),
+            AccentBrush = brushes.Accent,
+            HeaderBrush = brushes.Header,
+            CardBorderBrush = brushes.Border,
             InstalledVisibility = item.Installed ? Visibility.Visible : Visibility.Collapsed,
             ActionLabel = item.Installed ? "Installed" : isWidget ? "Import" : "Install",
             CanInstall = !item.Installed
         };
     }
+
+    private static AccentBrushes GetAccentBrushes(string? accentText)
+    {
+        var key = accentText ?? string.Empty;
+        lock (AccentBrushCacheSync)
+        {
+            if (AccentBrushCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var accent = Ui.ParseColor(accentText, Color.FromArgb(255, 143, 203, 161));
+        var brushes = new AccentBrushes(
+            new SolidColorBrush(accent),
+            new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)),
+            new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)));
+
+        lock (AccentBrushCacheSync)
+        {
+            if (AccentBrushCache.Count >= 64)
+            {
+                AccentBrushCache.Clear();
+            }
+
+            AccentBrushCache[key] = brushes;
+        }
+
+        return brushes;
+    }
+
+    private sealed record AccentBrushes(
+        SolidColorBrush Accent,
+        SolidColorBrush Header,
+        SolidColorBrush Border);
 
     private async void OnInstallClick(object sender, RoutedEventArgs e)
     {
@@ -119,25 +251,26 @@ public sealed partial class GalleryPage : Page
 
         var button = (Button)sender;
         button.IsEnabled = false;
+
         try
         {
-            var result = await _client.InstallGalleryItemAsync(item.Id);
-            ShowStatus(
-                result.Success,
-                result.Success ? "Added to your library" : "Could not install",
-                result.Message);
-            await RefreshAsync();
+            await Ui.RunCoreAsync(
+                StatusBar,
+                "Could not install",
+                () => _client.InstallGalleryItemAsync(item.Id),
+                "Added to your library",
+                null,
+                RefreshAsync);
         }
-        catch (Exception ex)
+        finally
         {
-            ShowStatus(false, "Could not reach Willow Core", ex.Message);
             button.IsEnabled = true;
         }
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await RefreshAsync();
+        await RefreshButton.RunAsync(PageRoot, GalleryGrid, RefreshAsync);
     }
 
     private void OnKindFilterChanged(object sender, SelectionChangedEventArgs e)
@@ -148,36 +281,17 @@ public sealed partial class GalleryPage : Page
         }
     }
 
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_all.Count > 0)
+        {
+            _searchDebouncer.Start(ApplyFilter);
+        }
+    }
+
     private void OnOpenLibraryClick(object sender, RoutedEventArgs e)
     {
         Ui.OpenPath(AppPaths.WallpaperLibrary);
-    }
-
-    private void ShowStatus(bool success, string title, string message)
-    {
-        StatusBar.Severity = success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
-        StatusBar.Title = title;
-        StatusBar.Message = message;
-        StatusBar.IsOpen = true;
-    }
-
-    private static Color ParseColor(string? text, Color fallback)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return fallback;
-        }
-
-        var value = text.Trim().TrimStart('#');
-        if (value.Length == 6 &&
-            byte.TryParse(value[..2], System.Globalization.NumberStyles.HexNumber, null, out var r) &&
-            byte.TryParse(value[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g) &&
-            byte.TryParse(value[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b))
-        {
-            return Color.FromArgb(255, r, g, b);
-        }
-
-        return fallback;
     }
 }
 

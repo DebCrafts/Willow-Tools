@@ -1,20 +1,17 @@
 using System.Net.Http;
 using System.Text.Json;
-using System.Windows.Threading;
 
 namespace WillowTools.Core.Widgets;
 
-public partial class WeatherWidgetView : System.Windows.Controls.UserControl, IDisposable
+public partial class WeatherWidgetView : TimedWidgetView
 {
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromSeconds(20)
     };
 
-    private readonly DispatcherTimer _timer;
     private readonly string _city;
     private bool _isLoading;
-    private bool _disposed;
 
     public WeatherWidgetView(IReadOnlyDictionary<string, string> config)
     {
@@ -26,16 +23,16 @@ public partial class WeatherWidgetView : System.Windows.Controls.UserControl, ID
 
         CityText.Text = _city.ToUpperInvariant();
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
-        _timer.Tick += async (_, _) => await RefreshAsync();
-        _timer.Start();
+        StartTimer(TimeSpan.FromMinutes(15), updateImmediately: false);
 
         Loaded += async (_, _) => await RefreshAsync();
     }
 
+    protected override Task UpdateAsync() => RefreshAsync();
+
     private async Task RefreshAsync()
     {
-        if (_isLoading || _disposed)
+        if (_isLoading || IsDisposed)
         {
             return;
         }
@@ -93,11 +90,5 @@ public partial class WeatherWidgetView : System.Windows.Controls.UserControl, ID
             "179" or "182" or "185" or "227" or "230" or "320" or "323" or "326" or "329" or "332" or "335" or "338" or "368" or "371" => "❄",
             _ => "◐"
         };
-    }
-
-    public void Dispose()
-    {
-        _disposed = true;
-        _timer.Stop();
     }
 }

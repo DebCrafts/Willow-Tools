@@ -5,6 +5,11 @@ namespace WillowTools.Common.Services;
 
 public interface ISettingsService
 {
+    /// <summary>
+    /// The latest settings snapshot, safe to read without blocking or awaiting.
+    /// </summary>
+    SettingsModel CurrentSettings { get; }
+
     Task<SettingsModel> GetSettingsAsync();
     Task<OperationResult> UpdateSettingsAsync(SettingsModel settings);
     Task<OperationResult> ResetSettingsAsync();

@@ -21,10 +21,27 @@ function Invoke-Publish([string]$project) {
         -p:Platform=x64 `
         -r win-x64 `
         --self-contained false `
+        --no-restore `
+        --no-build `
         -o $out
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed for $project"
     }
+}
+
+# Run restore and build once, then publish without restore/build
+dotnet restore $root `
+    -p:Platform=x64
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet restore failed"
+}
+
+dotnet build $root `
+    -c $Configuration `
+    -p:Platform=x64 `
+    --no-restore
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed"
 }
 
 Invoke-Publish (Join-Path $root "src\WillowTools.Core\WillowTools.Core.csproj")

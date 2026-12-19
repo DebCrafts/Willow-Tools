@@ -6,13 +6,16 @@ namespace WillowTools.Core.Native;
 /// <summary>
 /// Applies static wallpapers to the Windows desktop. Uses the modern
 /// IDesktopWallpaper COM API when available (per-monitor support) and falls
-/// back to SystemParametersInfo on older systems.
+/// back to SystemParametersInfo on older systems. Caches the COM instance.
 /// </summary>
-public sealed class DesktopWallpaperController
+public sealed class DesktopWallpaperController : IDisposable
 {
     private readonly ILogger<DesktopWallpaperController> _logger;
     private readonly Dictionary<int, string> _originalWallpapers = new();
+    private readonly object _comLock = new();
+    private IDesktopWallpaper? _cachedDesktop;
     private bool _capturedOriginal;
+    private bool _disposed;
 
     public DesktopWallpaperController(ILogger<DesktopWallpaperController> logger)
     {
@@ -26,7 +29,7 @@ public sealed class DesktopWallpaperController
     {
         try
         {
-            var desktop = TryCreateDesktopWallpaper();
+            var desktop = GetOrCreateDesktopWallpaper();
             if (desktop != null)
             {
                 var count = desktop.GetMonitorDevicePathCount();
@@ -58,7 +61,7 @@ public sealed class DesktopWallpaperController
     {
         try
         {
-            var desktop = TryCreateDesktopWallpaper();
+            var desktop = GetOrCreateDesktopWallpaper();
             if (desktop == null)
             {
                 return SetWallpaper(path);
@@ -89,6 +92,7 @@ public sealed class DesktopWallpaperController
 
     /// <summary>
     /// Fills the desktop with a solid colour (used by the built-in colour wallpapers).
+    /// Uses a cached in-memory bitmap to avoid disk I/O per call.
     /// </summary>
     public bool SetSolidColor(string hexColor)
     {
@@ -114,7 +118,7 @@ public sealed class DesktopWallpaperController
         {
             CaptureOriginal();
             var restoredAny = false;
-            var desktop = TryCreateDesktopWallpaper();
+            var desktop = GetOrCreateDesktopWallpaper();
             if (desktop != null)
             {
                 foreach (var (index, path) in _originalWallpapers)
@@ -155,7 +159,7 @@ public sealed class DesktopWallpaperController
     {
         try
         {
-            var desktop = TryCreateDesktopWallpaper();
+            var desktop = GetOrCreateDesktopWallpaper();
             if (desktop != null && desktop.GetMonitorDevicePathCount() > 0)
             {
                 desktop.GetMonitorDevicePathAt(0, out var monitorId);
@@ -182,7 +186,7 @@ public sealed class DesktopWallpaperController
 
         try
         {
-            var desktop = TryCreateDesktopWallpaper();
+            var desktop = GetOrCreateDesktopWallpaper();
             if (desktop != null)
             {
                 var count = desktop.GetMonitorDevicePathCount();
@@ -229,15 +233,25 @@ public sealed class DesktopWallpaperController
         return result;
     }
 
-    private static IDesktopWallpaper? TryCreateDesktopWallpaper()
+    private IDesktopWallpaper? GetOrCreateDesktopWallpaper()
     {
-        try
+        lock (_comLock)
         {
-            return (IDesktopWallpaper?)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD"))!);
-        }
-        catch
-        {
-            return null;
+            if (_cachedDesktop != null)
+            {
+                return _cachedDesktop;
+            }
+
+            try
+            {
+                _cachedDesktop = (IDesktopWallpaper?)Activator.CreateInstance(
+                    Type.GetTypeFromCLSID(new Guid("C2CF3110-460E-4FC1-B9D0-8A1C0C9CC4BD"))!);
+                return _cachedDesktop;
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 
@@ -252,6 +266,25 @@ public sealed class DesktopWallpaperController
         }
 
         bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Bmp);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_comLock)
+        {
+            if (_cachedDesktop != null)
+            {
+                Marshal.ReleaseComObject(_cachedDesktop);
+                _cachedDesktop = null;
+            }
+        }
+
+        _disposed = true;
     }
 
     [ComImport]

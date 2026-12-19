@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using Svc = WillowTools.Common.Services;
@@ -16,10 +17,10 @@ public class TaskbarServiceImpl : GrpcCommon.TaskbarService.TaskbarServiceBase
         _logger = logger;
     }
 
-    public override Task<GrpcCommon.TaskbarState> GetTaskbarState(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.TaskbarState> GetTaskbarState(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var state = _taskbarManager.GetStateAsync().Result;
-        return Task.FromResult(new GrpcCommon.TaskbarState
+        var state = await _taskbarManager.GetStateAsync().ConfigureAwait(false);
+        return new GrpcCommon.TaskbarState
         {
             IsVisible = state.IsVisible,
             Mode = (GrpcCommon.TaskbarMode)state.Mode,
@@ -34,49 +35,51 @@ public class TaskbarServiceImpl : GrpcCommon.TaskbarService.TaskbarServiceBase
                 Mode = (GrpcCommon.TaskbarMode)m.Mode,
                 Opacity = m.Opacity
             }) }
-        });
+        };
     }
 
-    public override Task<GrpcCommon.OperationResult> SetOpacity(GrpcCommon.SetOpacityRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetOpacity(GrpcCommon.SetOpacityRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.SetOpacityAsync(request.Opacity, request.MonitorIndex).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.SetOpacityAsync(request.Opacity, request.MonitorIndex).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> SetMode(GrpcCommon.SetModeRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetMode(GrpcCommon.SetModeRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.SetModeAsync((Svc.TaskbarMode)request.Mode, request.MonitorIndex).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.SetModeAsync((Svc.TaskbarMode)request.Mode, request.MonitorIndex).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> SetColor(GrpcCommon.SetColorRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetColor(GrpcCommon.SetColorRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.SetColorAsync(request.Color, request.MonitorIndex).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.SetColorAsync(request.Color, request.MonitorIndex).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> SetAutoHide(GrpcCommon.SetAutoHideRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetAutoHide(GrpcCommon.SetAutoHideRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.SetAutoHideAsync(request.Enabled, request.MonitorIndex).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.SetAutoHideAsync(request.Enabled, request.MonitorIndex).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> SetVisible(GrpcCommon.SetVisibleRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetVisible(GrpcCommon.SetVisibleRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.SetVisibleAsync(request.Visible).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.SetVisibleAsync(request.Visible).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> MatchDesktopColor(GrpcCommon.MatchDesktopColorRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> MatchDesktopColor(GrpcCommon.MatchDesktopColorRequest request, ServerCallContext context)
     {
-        var result = _taskbarManager.MatchDesktopColorAsync(request.MonitorIndex).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _taskbarManager.MatchDesktopColorAsync(request.MonitorIndex).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
     public override async Task SubscribeTaskbarChanges(GrpcCommon.Empty request, IServerStreamWriter<GrpcCommon.TaskbarChangeEvent> responseStream, ServerCallContext context)
     {
-        var tcs = new TaskCompletionSource<bool>();
-        
+        var cancellationToken = context.CancellationToken;
+        var channel = Channel.CreateUnbounded<GrpcCommon.TaskbarChangeEvent>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
         EventHandler<Svc.TaskbarChangeEventArgs> handler = (sender, args) =>
         {
             var evt = new GrpcCommon.TaskbarChangeEvent
@@ -91,23 +94,20 @@ public class TaskbarServiceImpl : GrpcCommon.TaskbarService.TaskbarServiceBase
                     Opacity = args.Monitor.Opacity
                 }
             };
-            
-            _ = responseStream.WriteAsync(evt);
+
+            channel.Writer.TryWrite(evt);
         };
-        
+
         _taskbarManager.TaskbarChanged += handler;
-        
+
         try
         {
-            await tcs.Task;
-        }
-        catch (OperationCanceledException)
-        {
-            // Client disconnected
+            await ServerStreamPump.PumpAsync(channel.Reader, responseStream, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _taskbarManager.TaskbarChanged -= handler;
+            channel.Writer.TryComplete();
         }
     }
 }

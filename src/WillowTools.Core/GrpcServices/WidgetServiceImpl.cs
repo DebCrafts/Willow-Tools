@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
 using Svc = WillowTools.Common.Services;
@@ -16,9 +17,9 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
         _logger = logger;
     }
 
-    public override Task<GrpcCommon.WidgetList> GetWidgets(GrpcCommon.Empty request, ServerCallContext context)
+    public override async Task<GrpcCommon.WidgetList> GetWidgets(GrpcCommon.Empty request, ServerCallContext context)
     {
-        var widgets = _widgetHost.GetWidgetsAsync().Result;
+        var widgets = await _widgetHost.GetWidgetsAsync().ConfigureAwait(false);
         var response = new GrpcCommon.WidgetList();
         response.Widgets.AddRange(widgets.Select(w => new GrpcCommon.WidgetInfo
         {
@@ -38,39 +39,49 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
             IsActive = w.IsActive,
             Config = { new Dictionary<string, string>(w.Config) }
         }));
-        return Task.FromResult(response);
+        return response;
     }
 
-    public override Task<GrpcCommon.OperationResult> LoadWidget(GrpcCommon.LoadWidgetRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> LoadWidget(GrpcCommon.LoadWidgetRequest request, ServerCallContext context)
     {
-        var result = _widgetHost.LoadWidgetAsync(
-            request.WidgetId, 
-            request.MonitorIndex, 
-            request.X, 
-            request.Y, 
-            request.Width, 
-            request.Height, 
+        var result = await _widgetHost.LoadWidgetAsync(
+            request.WidgetId,
+            request.MonitorIndex,
+            request.X,
+            request.Y,
+            request.Width,
+            request.Height,
             request.Config.ToDictionary(x => x.Key, x => x.Value),
-            request.AutoPlace).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+            request.AutoPlace).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> UnloadWidget(GrpcCommon.UnloadWidgetRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> UnloadWidget(GrpcCommon.UnloadWidgetRequest request, ServerCallContext context)
     {
-        var result = _widgetHost.UnloadWidgetAsync(request.WidgetId).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _widgetHost.UnloadWidgetAsync(request.WidgetId).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> UpdateWidgetConfig(GrpcCommon.UpdateWidgetConfigRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> DeleteWidget(GrpcCommon.DeleteWidgetRequest request, ServerCallContext context)
     {
-        var result = _widgetHost.UpdateWidgetConfigAsync(request.WidgetId, request.Config.ToDictionary(x => x.Key, x => x.Value)).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _widgetHost.DeleteWidgetAsync(request.WidgetId).ConfigureAwait(false);
+        return result.ToGrpc();
+    }
+
+    public override async Task<GrpcCommon.OperationResult> UpdateWidgetConfig(GrpcCommon.UpdateWidgetConfigRequest request, ServerCallContext context)
+    {
+        var result = await _widgetHost.UpdateWidgetConfigAsync(
+            request.WidgetId,
+            request.Config.ToDictionary(x => x.Key, x => x.Value)).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
     public override async Task SubscribeWidgetUpdates(GrpcCommon.Empty request, IServerStreamWriter<GrpcCommon.WidgetUpdateEvent> responseStream, ServerCallContext context)
     {
-        var tcs = new TaskCompletionSource<bool>();
-        
+        var cancellationToken = context.CancellationToken;
+        var channel = Channel.CreateUnbounded<GrpcCommon.WidgetUpdateEvent>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
         EventHandler<Svc.WidgetUpdateEventArgs> handler = (sender, args) =>
         {
             var evt = new GrpcCommon.WidgetUpdateEvent
@@ -78,7 +89,7 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
                 WidgetId = args.WidgetId,
                 Type = (GrpcCommon.WidgetUpdateType)args.Type
             };
-            
+
             if (args.Widget != null)
             {
                 evt.Widget = new GrpcCommon.WidgetInfo
@@ -100,35 +111,32 @@ public class WidgetServiceImpl : GrpcCommon.WidgetService.WidgetServiceBase
                     Config = { new Dictionary<string, string>(args.Widget.Config) }
                 };
             }
-            
-            _ = responseStream.WriteAsync(evt);
+
+            channel.Writer.TryWrite(evt);
         };
-        
+
         _widgetHost.WidgetUpdated += handler;
-        
+
         try
         {
-            await tcs.Task;
-        }
-        catch (OperationCanceledException)
-        {
-            // Client disconnected
+            await ServerStreamPump.PumpAsync(channel.Reader, responseStream, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             _widgetHost.WidgetUpdated -= handler;
+            channel.Writer.TryComplete();
         }
     }
 
-    public override Task<GrpcCommon.OperationResult> SetWidgetLocked(GrpcCommon.SetWidgetLockedRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> SetWidgetLocked(GrpcCommon.SetWidgetLockedRequest request, ServerCallContext context)
     {
-        var result = _widgetHost.SetWidgetLockedAsync(request.WidgetId, request.Locked).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _widgetHost.SetWidgetLockedAsync(request.WidgetId, request.Locked).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 
-    public override Task<GrpcCommon.OperationResult> ImportRainmeterSkin(GrpcCommon.ImportRainmeterRequest request, ServerCallContext context)
+    public override async Task<GrpcCommon.OperationResult> ImportRainmeterSkin(GrpcCommon.ImportRainmeterRequest request, ServerCallContext context)
     {
-        var result = _widgetHost.ImportRainmeterSkinAsync(request.SkinPath, request.DestinationFolder).Result;
-        return Task.FromResult(new GrpcCommon.OperationResult { Success = result.Success, Message = result.Message });
+        var result = await _widgetHost.ImportRainmeterSkinAsync(request.SkinPath, request.DestinationFolder).ConfigureAwait(false);
+        return result.ToGrpc();
     }
 }

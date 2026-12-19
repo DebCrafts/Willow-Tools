@@ -1,11 +1,9 @@
 using System.Windows;
-using System.Windows.Threading;
 
 namespace WillowTools.Core.Widgets;
 
-public partial class SystemMonitorWidgetView : System.Windows.Controls.UserControl, IDisposable
+public partial class SystemMonitorWidgetView : TimedWidgetView
 {
-    private readonly DispatcherTimer _timer;
     private double _cpu;
     private double _ram;
     private double _disk;
@@ -13,13 +11,10 @@ public partial class SystemMonitorWidgetView : System.Windows.Controls.UserContr
     public SystemMonitorWidgetView()
     {
         InitializeComponent();
-        Update();
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-        _timer.Tick += (_, _) => Update();
-        _timer.Start();
+        StartTimer(TimeSpan.FromSeconds(1.5));
     }
 
-    private void Update()
+    protected override Task UpdateAsync()
     {
         var snapshot = SystemMetrics.Capture();
         _cpu = snapshot.CpuPercent;
@@ -39,6 +34,7 @@ public partial class SystemMonitorWidgetView : System.Windows.Controls.UserContr
         };
 
         UpdateBars();
+        return Task.CompletedTask;
     }
 
     private void OnBarAreaSizeChanged(object sender, SizeChangedEventArgs e)
@@ -51,10 +47,5 @@ public partial class SystemMonitorWidgetView : System.Windows.Controls.UserContr
         CpuBar.Width = Math.Max(0, (CpuBar.Parent as FrameworkElement)?.ActualWidth * _cpu / 100.0 ?? 0);
         RamBar.Width = Math.Max(0, (RamBar.Parent as FrameworkElement)?.ActualWidth * _ram / 100.0 ?? 0);
         DiskBar.Width = Math.Max(0, (DiskBar.Parent as FrameworkElement)?.ActualWidth * _disk / 100.0 ?? 0);
-    }
-
-    public void Dispose()
-    {
-        _timer.Stop();
     }
 }
