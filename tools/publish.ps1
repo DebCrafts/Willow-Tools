@@ -22,16 +22,21 @@ function Invoke-Publish([string]$project) {
         -r win-x64 `
         --self-contained false `
         --no-restore `
-        --no-build `
         -o $out
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed for $project"
     }
 }
 
-# Run restore and build once, then publish without restore/build
+# Restore once with the Release configuration and target runtime so the
+# ReadyToRun crossgen2/runtime packs are available to the publish calls.
+# Publish then builds each publishable project for win-x64 itself because
+# MSBuild does not allow building a solution with a RuntimeIdentifier.
 dotnet restore $root `
-    -p:Platform=x64
+    -p:Configuration=$Configuration `
+    -p:Platform=x64 `
+    -r win-x64 `
+    -p:SelfContained=false
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet restore failed"
 }

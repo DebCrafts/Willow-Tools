@@ -19,7 +19,7 @@ jobs:
           dotnet-version: 9.0.x
 
       - name: Restore
-        run: dotnet restore WillowTools.sln
+        run: dotnet restore WillowTools.sln -p:Configuration=Release -p:Platform=x64 -r win-x64 -p:SelfContained=false
 
       - name: Build (x64, Release)
         run: dotnet build WillowTools.sln -c Release -p:Platform=x64 --no-restore
