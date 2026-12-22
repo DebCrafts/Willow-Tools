@@ -263,12 +263,12 @@
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                             <TextBlock Text="Bring your Rainmeter skins with you"
                                        Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock Text="Willow imports a skin folder and renders String meters, Time, CPU, Memory and String measures. More meters and measures are on the roadmap — tell us which skins you use and we will prioritise them."
+                            <TextBlock Text="Import a .rmskin package, a .ini file, or a skin folder. Willow renders String, Image and Shape meters with custom fonts, variables, includes, formulas and relative layout, plus Time, CPU, Memory, String, Calc, RecycleManager, NowPlaying and WebParser measures."
                                        Style="{StaticResource CaptionStyle}" />
                         </StackPanel>
 
                         <Button Grid.Column="2"
-                                Content="Choose folder"
+                                Content="Import skin"
                                 Click="OnImportSkinClick"
                                 Style="{StaticResource SoftButtonStyle}"
                                 VerticalAlignment="Center"

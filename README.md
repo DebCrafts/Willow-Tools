@@ -16,7 +16,7 @@ dashboard and a local-first architecture.
 
 ### Widgets
 - **Built-in widgets**: Clock, System Monitor, Weather
-- **Rainmeter skin import** — Drop a `.ini` file and it renders natively in WPF
+- **Rainmeter skin import** — Import `.rmskin` packages, `.ini` files or skin folders and render them natively in WPF
 - **Widget plugin SDK** — Third-party WPF widgets load from `Plugins` folders
 - Click-through mode, opacity, layering, draggable positioning
 - Layout persists across sessions
@@ -134,7 +134,7 @@ dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- wallpaper
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- wallpapers set <id> <monitor>
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- widgets list
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- widgets add clock 0
-dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- widgets import "path\to\skin.ini"
+dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- widgets import "path\to\skin.rmskin"
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- taskbar mode Acrylic
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- taskbar opacity 70
 dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- taskbar color "#8F5F2E"
@@ -207,10 +207,19 @@ WillowTools.sln
 - Multi-monitor: one host per monitor, ordered below `DefView`
 
 ### Rainmeter Parser
-- Parses `[Variables]`, `[Measure*]`, `[Meter*]` sections
-- Supports `String` meters with `FontFace`, `FontSize`, `FontColor`, `SolidColor`, `StringAlign`, `Text`
-- Dynamic measures: `Time`, `CPU`, `Memory` — refreshed every second
-- `RecommendedWidth`/`RecommendedHeight` calculated from meter bounds with font-size fallback for missing `H`
+- Imports `.rmskin` packages (ZIP archives with an `RMSKIN.ini` manifest and
+  `Skins/` tree), individual `.ini` files and skin folders; packages register
+  one widget per skin and remove the package folder when the last widget is deleted
+- Parses `[Variables]` with nested references, built-in `#@#` / `#CRLF#`
+  variables and `@include` files, with UTF-8 and legacy ANSI fallback
+- Supports `String`, `Image` and `Shape` meters (`Rectangle`, `Ellipse`, `Line`),
+  bundled `@Resources/Fonts` fonts, `StringAlign`, `StringCase`, `Hidden`,
+  formulas with Rainmeter expressions, and `r` / `R` relative positioning
+- Measures: `Time`, `CPU`, `Memory`, `String`, `Calc` (formulas, `Trunc`,
+  modulo, regex substitutes) and plugin fallbacks for `RecycleManager`,
+  `NowPlaying`, `WebParser` and `SysInfo`
+- Dynamic meters refresh every second; `RecommendedWidth`/`RecommendedHeight`
+  are calculated from the normalized visible meter bounds
 
 ### Profiles
 - `ProfileService` captures active wallpapers, widget ids/layout/config,

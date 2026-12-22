@@ -444,8 +444,35 @@ public sealed partial class WidgetsPage : Page
     {
         try
         {
-            var folder = await Ui.PickFolderAsync(PickerLocationId.DocumentsLibrary);
-            if (folder == null)
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "Import Rainmeter skin",
+                Content = "Choose a downloaded .rmskin package or a skin .ini file, or import a skin folder from disk. Packages can contain several skins; each one is added to your widget library.",
+                PrimaryButtonText = "Package or .ini",
+                SecondaryButtonText = "Skin folder",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary
+            };
+
+            var choice = await dialog.ShowAsync();
+            string? path;
+            if (choice == ContentDialogResult.Primary)
+            {
+                var file = await Ui.PickFileAsync(PickerLocationId.Downloads, ".rmskin", ".ini");
+                path = file?.Path;
+            }
+            else if (choice == ContentDialogResult.Secondary)
+            {
+                var folder = await Ui.PickFolderAsync(PickerLocationId.DocumentsLibrary);
+                path = folder?.Path;
+            }
+            else
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
             {
                 return;
             }
@@ -453,8 +480,8 @@ public sealed partial class WidgetsPage : Page
             await Ui.RunCoreAsync(
                 StatusBar,
                 "Could not import the skin",
-                () => _client.ImportRainmeterSkinAsync(folder.Path),
-                "Rainmeter skin imported",
+                () => _client.ImportRainmeterSkinAsync(path),
+                "Rainmeter skins imported",
                 null,
                 RefreshAsync);
         }

@@ -273,18 +273,28 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             PersistImportedSkins(); // skins are fewer, persist immediately
             MarkLayoutDirty();
 
-            var folder = Path.GetDirectoryName(widget.Path);
+            var folder = widget.Config.TryGetValue("skinRoot", out var skinRoot) &&
+                         !string.IsNullOrWhiteSpace(skinRoot)
+                ? skinRoot
+                : Path.GetDirectoryName(widget.Path);
             if (!string.IsNullOrWhiteSpace(folder))
             {
                 var root = Path.GetFullPath(_rainmeterRoot)
-                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                    Path.DirectorySeparatorChar;
                 var fullFolder = Path.GetFullPath(folder);
+                var folderPrefix = fullFolder
+                                       .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) +
+                                   Path.DirectorySeparatorChar;
                 var shared = _widgets.Values.Any(other =>
                     !string.IsNullOrWhiteSpace(other.Path) &&
-                    string.Equals(
-                        Path.GetDirectoryName(Path.GetFullPath(other.Path)),
-                        fullFolder,
-                        StringComparison.OrdinalIgnoreCase));
+                    (Path.GetFullPath(other.Path).StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase) ||
+                     (other.Config.TryGetValue("skinRoot", out var otherRoot) &&
+                      !string.IsNullOrWhiteSpace(otherRoot) &&
+                      string.Equals(
+                          Path.GetFullPath(otherRoot),
+                          fullFolder,
+                          StringComparison.OrdinalIgnoreCase))));
                 if (!shared &&
                     fullFolder.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
                     Directory.Exists(fullFolder))
@@ -374,7 +384,15 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         {
             if (string.IsNullOrWhiteSpace(skinPath))
             {
-                return OperationResult.Fail("Choose a Rainmeter .ini file or skin folder.");
+                return OperationResult.Fail("Choose a Rainmeter .rmskin package, .ini file or skin folder.");
+            }
+
+            skinPath = skinPath.Trim().Trim('"');
+            var targetRoot = string.IsNullOrWhiteSpace(destinationFolder) ? _rainmeterRoot : destinationFolder;
+
+            if (File.Exists(skinPath) && RainmeterPackage.IsPackage(skinPath))
+            {
+                return ImportRainmeterPackage(skinPath, targetRoot);
             }
 
             string sourceFolder;
@@ -383,7 +401,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             {
                 if (!skinPath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
                 {
-                    return OperationResult.Fail("The selected file is not a Rainmeter .ini file.");
+                    return OperationResult.Fail("The selected file is not a Rainmeter .ini file or .rmskin package.");
                 }
 
                 sourceFolder = Path.GetDirectoryName(skinPath)!;
@@ -398,8 +416,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                 return OperationResult.Fail("The skin path does not exist.");
             }
 
-            var folderName = new DirectoryInfo(sourceFolder).Name;
-            var targetRoot = string.IsNullOrWhiteSpace(destinationFolder) ? _rainmeterRoot : destinationFolder;
+            var folderName = EnsureSafeFolderName(new DirectoryInfo(sourceFolder).Name, "Rainmeter skin");
             var targetFolder = Path.Combine(targetRoot, folderName);
             if (!Directory.Exists(targetFolder))
             {
@@ -417,38 +434,218 @@ public class WidgetHostService : IWidgetHostService, IDisposable
 
             // Parse Rainmeter skin on background thread
             var skin = RainmeterSkin.Load(iniPath);
-            var id = "rainmeter-" + Slugify(skin.Name);
-            if (_widgets.ContainsKey(id))
-            {
-                id += "-" + Convert.ToHexString(Guid.NewGuid().ToByteArray())[..4].ToLowerInvariant();
-            }
-
-            var widget = new WidgetInfo
-            {
-                Id = id,
-                Name = skin.Name,
-                Type = "rainmeter",
-                Path = iniPath,
-                Width = Math.Clamp(skin.RecommendedWidth + 40, 160, 1200),
-                Height = Math.Clamp(skin.RecommendedHeight + 36, 80, 900),
-                Config = new Dictionary<string, string>
-                {
-                    ["description"] = string.IsNullOrWhiteSpace(skin.Author)
-                        ? "Imported Rainmeter skin"
-                        : $"Rainmeter skin by {skin.Author}",
-                    ["skin"] = iniPath
-                }
-            };
-
-            _widgets[id] = widget;
+            var widget = RegisterRainmeterWidget(skin, iniPath, targetFolder, skin.Name, string.Empty);
             PersistImportedSkins();
-            return OperationResult.Ok($"Imported {skin.Name}. You can add it to the desktop now.");
+            return OperationResult.Ok($"Imported {widget.Name}. You can add it to the desktop now.");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to import Rainmeter skin {Path}", skinPath);
             return OperationResult.Fail(ex.Message);
         }
+    }
+
+    private OperationResult ImportRainmeterPackage(string packagePath, string targetRoot)
+    {
+        var fallbackName = Path.GetFileNameWithoutExtension(packagePath);
+        var packageFolderName = EnsureSafeFolderName(fallbackName, "Rainmeter package");
+        Directory.CreateDirectory(targetRoot);
+
+        var targetFolder = Path.Combine(targetRoot, packageFolderName);
+        var suffix = 2;
+        while (Directory.Exists(targetFolder) &&
+               !File.Exists(Path.Combine(targetFolder, "RMSKIN.ini")))
+        {
+            targetFolder = Path.Combine(targetRoot, $"{packageFolderName}-{suffix++}");
+        }
+
+        var staging = Path.Combine(
+            targetRoot,
+            "." + packageFolderName + "-" + Guid.NewGuid().ToString("N")[..8]);
+
+        try
+        {
+            Directory.CreateDirectory(staging);
+            try
+            {
+                RainmeterPackage.Extract(packagePath, staging);
+            }
+            catch (InvalidDataException ex)
+            {
+                return OperationResult.Fail("That file is not a valid Rainmeter .rmskin package: " + ex.Message);
+            }
+
+            if (Directory.Exists(targetFolder))
+            {
+                Directory.Delete(targetFolder, recursive: true);
+            }
+
+            Directory.Move(staging, targetFolder);
+        }
+        finally
+        {
+            if (Directory.Exists(staging))
+            {
+                try
+                {
+                    Directory.Delete(staging, recursive: true);
+                }
+                catch
+                {
+                    // Best-effort cleanup of the temporary extraction folder.
+                }
+            }
+        }
+
+        var info = RainmeterPackage.ReadInfo(targetFolder, fallbackName);
+        if (info.SkinFiles.Count == 0)
+        {
+            try
+            {
+                Directory.Delete(targetFolder, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+
+            return OperationResult.Fail("No Rainmeter skin .ini files were found in that package.");
+        }
+
+        var imported = new List<string>();
+        var failures = 0;
+        foreach (var iniPath in info.SkinFiles)
+        {
+            try
+            {
+                var skin = RainmeterSkin.Load(iniPath);
+                var skinName = string.IsNullOrWhiteSpace(skin.Name)
+                    ? Path.GetFileNameWithoutExtension(iniPath)
+                    : skin.Name;
+                var displayName = info.SkinFiles.Count > 1 &&
+                                  !skinName.StartsWith(info.Name, StringComparison.OrdinalIgnoreCase)
+                    ? $"{info.Name} - {skinName}"
+                    : skinName;
+                var widget = RegisterRainmeterWidget(skin, iniPath, targetFolder, displayName, info.Author);
+                imported.Add(widget.Name);
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                _logger.LogWarning(
+                    ex,
+                    "Could not import skin {Ini} from package {Package}",
+                    iniPath,
+                    packagePath);
+            }
+        }
+
+        if (imported.Count == 0)
+        {
+            try
+            {
+                Directory.Delete(targetFolder, recursive: true);
+            }
+            catch
+            {
+                // Best-effort cleanup.
+            }
+
+            return OperationResult.Fail("None of the Rainmeter skins in that package could be loaded.");
+        }
+
+        PersistImportedSkins();
+        var message = imported.Count == 1
+            ? $"Imported {imported[0]}. You can add it to the desktop now."
+            : $"Imported {info.Name}: {imported.Count} widgets added to your library.";
+        if (failures > 0)
+        {
+            message += $" ({failures} could not be loaded.)";
+        }
+
+        return OperationResult.Ok(message);
+    }
+
+    private WidgetInfo RegisterRainmeterWidget(
+        RainmeterSkin skin,
+        string iniPath,
+        string skinRoot,
+        string displayName,
+        string fallbackAuthor)
+    {
+        var name = string.IsNullOrWhiteSpace(displayName) ? skin.Name : displayName;
+        var author = string.IsNullOrWhiteSpace(skin.Author) ? fallbackAuthor : skin.Author;
+        var description = string.IsNullOrWhiteSpace(author)
+            ? "Imported Rainmeter skin"
+            : $"Rainmeter skin by {author}";
+        var width = Math.Clamp(skin.RecommendedWidth + 40, 160, 1200);
+        var height = Math.Clamp(skin.RecommendedHeight + 36, 80, 900);
+
+        var slug = Slugify(name);
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            slug = "skin";
+        }
+
+        var id = "rainmeter-" + slug;
+        if (_widgets.TryGetValue(id, out var existing))
+        {
+            var sameIni = existing.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase) &&
+                          !string.IsNullOrWhiteSpace(existing.Path) &&
+                          string.Equals(
+                              Path.GetFullPath(existing.Path),
+                              Path.GetFullPath(iniPath),
+                              StringComparison.OrdinalIgnoreCase);
+            if (sameIni)
+            {
+                var config = new Dictionary<string, string>(existing.Config, StringComparer.OrdinalIgnoreCase)
+                {
+                    ["description"] = description,
+                    ["skin"] = iniPath,
+                    ["skinRoot"] = skinRoot
+                };
+                var refreshed = existing with
+                {
+                    Name = name,
+                    Path = iniPath,
+                    Width = width,
+                    Height = height,
+                    Config = config
+                };
+                _widgets[id] = refreshed;
+                return refreshed;
+            }
+
+            id += "-" + Convert.ToHexString(Guid.NewGuid().ToByteArray())[..4].ToLowerInvariant();
+        }
+
+        var widget = new WidgetInfo
+        {
+            Id = id,
+            Name = name,
+            Type = "rainmeter",
+            Path = iniPath,
+            Width = width,
+            Height = height,
+            Config = new Dictionary<string, string>
+            {
+                ["description"] = description,
+                ["skin"] = iniPath,
+                ["skinRoot"] = skinRoot
+            }
+        };
+
+        _widgets[id] = widget;
+        return widget;
+    }
+
+    private static string EnsureSafeFolderName(string value, string fallback)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(value
+            .Select(ch => invalid.Contains(ch) || ch == '.' ? '_' : ch)
+            .ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
     }
 
     private async Task OpenWindowAsync(WidgetInfo widget, bool persist)
@@ -821,6 +1018,16 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     continue;
                 }
 
+                var config = new Dictionary<string, string>
+                {
+                    ["description"] = skin.Description,
+                    ["skin"] = skin.Path
+                };
+                if (!string.IsNullOrWhiteSpace(skin.SkinRoot))
+                {
+                    config["skinRoot"] = skin.SkinRoot;
+                }
+
                 _widgets[skin.Id] = new WidgetInfo
                 {
                     Id = skin.Id,
@@ -829,11 +1036,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     Path = skin.Path,
                     Width = skin.Width,
                     Height = skin.Height,
-                    Config = new Dictionary<string, string>
-                    {
-                        ["description"] = skin.Description,
-                        ["skin"] = skin.Path
-                    }
+                    Config = config
                 };
             }
         }
@@ -856,7 +1059,10 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     Path = w.Path,
                     Width = w.Width,
                     Height = w.Height,
-                    Description = w.Config.TryGetValue("description", out var description) ? description : string.Empty
+                    Description = w.Config.TryGetValue("description", out var description) ? description : string.Empty,
+                    SkinRoot = w.Config.TryGetValue("skinRoot", out var skinRoot)
+                        ? skinRoot
+                        : Path.GetDirectoryName(w.Path) ?? string.Empty
                 })
                 .ToList();
 
@@ -983,5 +1189,6 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         public double Width { get; set; }
         public double Height { get; set; }
         public string Description { get; set; } = string.Empty;
+        public string SkinRoot { get; set; } = string.Empty;
     }
 }

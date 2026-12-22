@@ -222,7 +222,7 @@
                         <TextBlock Style="{StaticResource CaptionStyle}"
                                    Text="Right-click a widget for click-through, always-on-top and close. Willow restores widgets when Core starts again." />
                         <TextBlock Style="{StaticResource CaptionStyle}"
-                                   Text="Import Rainmeter skins with Import Rainmeter skin. String meters, Time, CPU, Memory and String measures are supported today." />
+                                   Text="Import a Rainmeter .rmskin package, .ini file or skin folder. String, Image and Shape meters, bundled fonts, variables, includes, formulas and relative layout are supported, along with Time, CPU, Memory, String, Calc, RecycleManager, NowPlaying and WebParser measures." />
                         <TextBlock Style="{StaticResource CaptionStyle}"
                                    Text="Delete removes an imported skin and its copied files. Select checks several skins for a single Delete selected action. Built-in widgets and plugins stay put." />
                     </StackPanel>

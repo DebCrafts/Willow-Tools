@@ -7,216 +7,295 @@ using MediaColor = System.Windows.Media.Color;
 namespace WillowTools.Core.Widgets.Rainmeter;
 
 /// <summary>
-/// A deliberately small Rainmeter .ini reader. It renders String meters and
-/// Time/CPU/Memory/String measures, which covers a large share of simple skins.
-/// More advanced meters (images, shapes, histograms, plugins) are future work.
+/// A compact Rainmeter skin reader and layout engine. It supports variables
+/// with @include files, String/Image/Shape meters, and Time, CPU, Memory,
+/// String, Calc, RecycleManager, NowPlaying and WebParser measures.
 /// </summary>
-public sealed class RainmeterSkin
+public sealed partial class RainmeterSkin
 {
     private static readonly Regex VariablePattern = new("#([^#]+)#", RegexOptions.Compiled);
+    private static readonly Regex IncludePattern = new(@"^@include\d*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex SectionReferencePattern = new(@"\[([^\[\]]+)\]", RegexOptions.Compiled);
+    private static readonly Regex FirstNumberPattern = new(@"-?\d+(\.\d+)?", RegexOptions.Compiled);
 
     private readonly Dictionary<string, Dictionary<string, string>> _sections;
+    private readonly List<string> _sectionOrder;
     private readonly Dictionary<string, string> _variables;
+    private readonly string _skinDirectory;
+    private readonly string _resourcesDirectory;
+    private readonly string _fontsDirectory;
 
     private RainmeterSkin(
+        string fullPath,
         string name,
         string author,
+        string information,
         Dictionary<string, Dictionary<string, string>> sections,
-        Dictionary<string, string> variables)
+        List<string> sectionOrder,
+        Dictionary<string, string> variables,
+        string skinDirectory,
+        string resourcesDirectory)
     {
+        SkinPath = fullPath;
         Name = name;
         Author = author;
+        Information = information;
         _sections = sections;
+        _sectionOrder = sectionOrder;
         _variables = variables;
+        _skinDirectory = skinDirectory;
+        _resourcesDirectory = resourcesDirectory;
+        _fontsDirectory = Path.Combine(resourcesDirectory, "Fonts");
 
         Measures = BuildMeasures();
-        Meters = BuildMeters();
+        var layout = BuildMeters();
+        Meters = layout.Meters;
+        RecommendedWidth = layout.Width;
+        RecommendedHeight = layout.Height;
     }
 
     public string Name { get; }
 
     public string Author { get; }
 
+    public string Information { get; }
+
+    public string SkinPath { get; }
+
+    public string DirectoryPath => _skinDirectory;
+
+    public string ResourcesPath => _resourcesDirectory;
+
+    public string? FontsDirectory => Directory.Exists(_fontsDirectory) ? _fontsDirectory : null;
+
     public IReadOnlyDictionary<string, RainmeterMeasure> Measures { get; }
 
     public IReadOnlyList<RainmeterMeter> Meters { get; }
 
-    public double RecommendedWidth => Meters.Count == 0 ? 320 : Math.Max(240, Meters.Max(m => m.X + m.Width) + 16);
+    public double RecommendedWidth { get; }
 
-    public double RecommendedHeight => Meters.Count == 0
-        ? 160
-        : Math.Max(120, Meters.Max(m =>
-        {
-            // Rainmeter skins often omit H; fall back to an estimate based on
-            // the font size so the last line is not clipped.
-            var meterHeight = m.Height > 0 ? m.Height : m.FontSize * 1.9;
-            return m.Y + meterHeight;
-        }) + 10);
+    public double RecommendedHeight { get; }
 
     public static RainmeterSkin Load(string path)
     {
-        var sections = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, string>? current = null;
-
-        foreach (var rawLine in File.ReadAllLines(path))
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            var line = rawLine.Trim();
-            if (line.Length == 0 || line.StartsWith(';') || line.StartsWith("//", StringComparison.Ordinal))
+            throw new FileNotFoundException("Rainmeter skin file was not found.", path);
+        }
+
+        var fullPath = Path.GetFullPath(path);
+        var skinDirectory = Path.GetDirectoryName(fullPath)!;
+        var resourcesDirectory = FindResourcesDirectory(skinDirectory);
+
+        var sections = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        var sectionOrder = new List<string>();
+        var variables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        string ResolveInProgress(string input) =>
+            ResolveVariablesWith(input, variables, resourcesDirectory);
+
+        Dictionary<string, string> EnsureSection(string name)
+        {
+            if (!sections.TryGetValue(name, out var dictionary))
             {
-                continue;
+                dictionary = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                sections[name] = dictionary;
+                sectionOrder.Add(name);
             }
 
-            if (line.StartsWith('[') && line.EndsWith(']'))
+            return dictionary;
+        }
+
+        void ParseFile(string filePath, int depth)
+        {
+            if (depth > 8)
             {
-                var sectionName = line[1..^1].Trim();
-                if (!sections.TryGetValue(sectionName, out current))
+                return;
+            }
+
+            var full = Path.GetFullPath(filePath);
+            if (!visited.Add(full) || !File.Exists(full))
+            {
+                return;
+            }
+
+            var text = RainmeterTextFile.ReadAllText(full);
+            var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var fileDirectory = Path.GetDirectoryName(full)!;
+            string? currentSection = null;
+
+            foreach (var rawLine in lines)
+            {
+                var line = rawLine.Trim();
+                if (line.Length == 0 ||
+                    line.StartsWith(';') ||
+                    line.StartsWith("//", StringComparison.Ordinal))
                 {
-                    current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    sections[sectionName] = current;
+                    continue;
                 }
 
-                continue;
-            }
+                if (line.StartsWith('[') && line.EndsWith(']'))
+                {
+                    currentSection = line[1..^1].Trim();
+                    EnsureSection(currentSection);
+                    continue;
+                }
 
-            var equals = line.IndexOf('=');
-            if (equals <= 0 || current == null)
-            {
-                continue;
-            }
+                if (currentSection == null)
+                {
+                    continue;
+                }
 
-            var key = line[..equals].Trim();
-            var value = line[(equals + 1)..].Trim();
-            current[key] = value;
+                var equals = line.IndexOf('=');
+                if (equals <= 0)
+                {
+                    continue;
+                }
+
+                var key = line[..equals].Trim();
+                var value = line[(equals + 1)..].Trim();
+
+                if (currentSection.Equals("Variables", StringComparison.OrdinalIgnoreCase) &&
+                    IncludePattern.IsMatch(key))
+                {
+                    var include = StripSurroundingQuotes(ResolveInProgress(value));
+                    if (include.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    include = include.Replace('/', Path.DirectorySeparatorChar);
+                    var includePath = Path.IsPathRooted(include)
+                        ? include
+                        : Path.Combine(fileDirectory, include);
+                    ParseFile(includePath, depth + 1);
+                    continue;
+                }
+
+                EnsureSection(currentSection)[key] = value;
+                if (currentSection.Equals("Variables", StringComparison.OrdinalIgnoreCase))
+                {
+                    variables[key] = value;
+                }
+            }
         }
 
-        var variables = sections.TryGetValue("Variables", out var variableSection)
-            ? new Dictionary<string, string>(variableSection, StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        ParseFile(fullPath, 0);
 
-        var name = "Rainmeter skin";
+        var name = Path.GetFileNameWithoutExtension(fullPath);
         var author = string.Empty;
+        var information = string.Empty;
+
         if (sections.TryGetValue("Metadata", out var metadata))
         {
-            metadata.TryGetValue("Name", out name);
-            metadata.TryGetValue("Author", out author);
-            name ??= "Rainmeter skin";
-            author ??= string.Empty;
+            if (metadata.TryGetValue("Name", out var metadataName) &&
+                !string.IsNullOrWhiteSpace(metadataName))
+            {
+                name = StripSurroundingQuotes(metadataName);
+            }
+
+            if (metadata.TryGetValue("Author", out var metadataAuthor))
+            {
+                author = StripSurroundingQuotes(metadataAuthor);
+            }
+
+            if (metadata.TryGetValue("Information", out var metadataInformation))
+            {
+                information = StripSurroundingQuotes(metadataInformation);
+            }
         }
 
-        return new RainmeterSkin(name.Trim(), author.Trim(), sections, variables);
+        if (string.IsNullOrWhiteSpace(author) &&
+            sections.TryGetValue("Rainmeter", out var rainmeterSection) &&
+            rainmeterSection.TryGetValue("Author", out var skinAuthor))
+        {
+            author = StripSurroundingQuotes(skinAuthor);
+        }
+
+        return new RainmeterSkin(
+            fullPath,
+            string.IsNullOrWhiteSpace(name) ? "Rainmeter skin" : name.Trim(),
+            author.Trim(),
+            information.Trim(),
+            sections,
+            sectionOrder,
+            variables,
+            skinDirectory,
+            resourcesDirectory);
     }
 
     public string ResolveVariables(string input)
     {
-        if (string.IsNullOrEmpty(input))
+        return ResolveVariablesWith(input, _variables, _resourcesDirectory);
+    }
+
+    public string ResolveSectionReferences(string input)
+    {
+        if (string.IsNullOrEmpty(input) || input.IndexOf('[') < 0)
         {
-            return input;
+            return input ?? string.Empty;
         }
 
-        for (var i = 0; i < 6; i++)
+        return SectionReferencePattern.Replace(input, match =>
         {
-            var replaced = VariablePattern.Replace(input, match =>
-                _variables.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value);
-
-            if (replaced == input)
+            var inner = match.Groups[1].Value.Trim();
+            if (inner.Length == 0 || inner.IndexOf(':') >= 0)
             {
-                break;
+                return match.Value;
             }
 
-            input = replaced;
-        }
-
-        return input;
+            return Measures.ContainsKey(inner) ? EvaluateMeasure(inner) : match.Value;
+        });
     }
 
     public string EvaluateMeasure(string sectionName)
     {
-        if (!Measures.TryGetValue(sectionName, out var measure))
+        if (string.IsNullOrWhiteSpace(sectionName))
         {
             return string.Empty;
         }
 
-        return measure.Evaluate();
+        return Measures.TryGetValue(sectionName.Trim(), out var measure)
+            ? measure.Evaluate()
+            : string.Empty;
     }
 
-    private Dictionary<string, RainmeterMeasure> BuildMeasures()
+    public bool MeasureIsDynamic(string sectionName)
     {
-        var result = new Dictionary<string, RainmeterMeasure>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (sectionName, values) in _sections)
+        if (string.IsNullOrWhiteSpace(sectionName))
         {
-            if (!values.TryGetValue("Measure", out var type))
-            {
-                continue;
-            }
-
-            values.TryGetValue("Format", out var format);
-            values.TryGetValue("String", out var text);
-            values.TryGetValue("RegExpSubstitute", out _);
-            values.TryGetValue("Substitute", out var substitute);
-
-            result[sectionName] = new RainmeterMeasure(
-                sectionName,
-                type,
-                ResolveVariables(format ?? string.Empty),
-                ResolveVariables(text ?? string.Empty),
-                substitute ?? string.Empty);
+            return false;
         }
 
-        return result;
+        return Measures.TryGetValue(sectionName.Trim(), out var measure) && measure.IsDynamic;
     }
 
-    private List<RainmeterMeter> BuildMeters()
+    internal double? GetMeasureNumeric(string sectionName)
     {
-        var result = new List<RainmeterMeter>();
-
-        foreach (var (sectionName, values) in _sections)
+        if (string.IsNullOrWhiteSpace(sectionName) ||
+            !Measures.TryGetValue(sectionName.Trim(), out var measure))
         {
-            if (!values.TryGetValue("Meter", out var type) ||
-                !type.Equals("String", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            values.TryGetValue("X", out var xText);
-            values.TryGetValue("Y", out var yText);
-            values.TryGetValue("W", out var widthText);
-            values.TryGetValue("H", out var heightText);
-            values.TryGetValue("Text", out var text);
-            values.TryGetValue("MeasureName", out var measureName);
-            values.TryGetValue("FontFace", out var fontFace);
-            values.TryGetValue("FontSize", out var fontSizeText);
-            values.TryGetValue("FontColor", out var fontColor);
-            values.TryGetValue("SolidColor", out var solidColor);
-            values.TryGetValue("StringAlign", out var stringAlign);
-            values.TryGetValue("StringStyle", out var stringStyle);
-            values.TryGetValue("TextAlign", out var textAlign);
-
-            var x = ParseDouble(xText);
-            var y = ParseDouble(yText);
-            var width = ParseDouble(widthText);
-            var fontSize = ParseDouble(fontSizeText, 12);
-
-            var meter = new RainmeterMeter(
-                sectionName,
-                ResolveVariables(text ?? string.Empty),
-                ResolveVariables(measureName ?? string.Empty),
-                ResolveVariables(fontFace ?? "Segoe UI"),
-                fontSize,
-                ResolveVariables(fontColor ?? "255,255,255,255"),
-                ResolveVariables(solidColor ?? string.Empty),
-                ResolveVariables(stringAlign ?? "LEFT"),
-                ResolveVariables(textAlign ?? "LEFT"),
-                stringStyle?.Contains("Bold", StringComparison.OrdinalIgnoreCase) == true,
-                x,
-                y,
-                width,
-                ParseDouble(heightText, 0),
-                this);
-
-            result.Add(meter);
+            return null;
         }
 
-        return result;
+        var text = measure.Evaluate().Trim();
+        if (text.Length == 0)
+        {
+            return 0;
+        }
+
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ||
+            double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value))
+        {
+            return value;
+        }
+
+        var match = FirstNumberPattern.Match(text);
+        return match.Success &&
+               double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            ? value
+            : 0;
     }
 
     public static double ParseDouble(string? text, double fallback = 0)
@@ -232,9 +311,9 @@ public sealed class RainmeterSkin
             cleaned = cleaned.TrimStart('(').TrimEnd(')');
         }
 
-        // Rainmeter coordinates can contain expressions; take the first number.
-        var match = Regex.Match(cleaned, @"-?\d+(\.\d+)?");
-        return match.Success && double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+        var match = FirstNumberPattern.Match(cleaned);
+        return match.Success &&
+               double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             ? value
             : fallback;
     }
@@ -275,171 +354,110 @@ public sealed class RainmeterSkin
 
         return fallback;
     }
-}
 
-public sealed class RainmeterMeasure
-{
-    private readonly string _substitute;
-
-    public RainmeterMeasure(string name, string type, string format, string stringValue, string substitute)
+    private Dictionary<string, RainmeterMeasure> BuildMeasures()
     {
-        Name = name;
-        Type = type;
-        Format = format;
-        StringValue = stringValue;
-        _substitute = substitute;
+        var result = new Dictionary<string, RainmeterMeasure>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sectionName in _sectionOrder)
+        {
+            var values = _sections[sectionName];
+            if (!values.TryGetValue("Measure", out var type) || string.IsNullOrWhiteSpace(type))
+            {
+                continue;
+            }
+
+            var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in values)
+            {
+                options[key] = ResolveVariables(value);
+            }
+
+            result[sectionName] = new RainmeterMeasure(sectionName, type.Trim(), options, this);
+        }
+
+        return result;
     }
 
-    public string Name { get; }
-
-    public string Type { get; }
-
-    public string Format { get; }
-
-    public string StringValue { get; }
-
-    public string Evaluate()
+    private string ResolveOption(string? raw)
     {
-        var value = Type.ToLowerInvariant() switch
-        {
-            "time" => DateTime.Now.ToString(ConvertTimeFormat(string.IsNullOrWhiteSpace(Format) ? "%H:%M" : Format)),
-            "cpu" => $"{SystemMetrics.GetCpuPercent():0}",
-            "memory" => $"{SystemMetrics.GetMemoryUsedGb():0}",
-            "string" => StringValue,
-            "calc" => StringValue,
-            _ => "—"
-        };
+        var value = ResolveVariables(raw ?? string.Empty);
+        return ResolveSectionReferences(value).Trim();
+    }
 
-        if (!string.IsNullOrEmpty(_substitute))
+    private string ResolveStringOption(string? raw)
+    {
+        return StripSurroundingQuotes(ResolveOption(raw));
+    }
+
+    internal static string StripSurroundingQuotes(string value)
+    {
+        value = value.Trim();
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
         {
-            foreach (var pair in _substitute.Split(',', StringSplitOptions.TrimEntries))
-            {
-                var split = pair.Split(':', 2);
-                if (split.Length == 2)
-                {
-                    value = value.Replace(split[0], split[1], StringComparison.Ordinal);
-                }
-            }
+            return value[1..^1].Replace("\"\"", "\"");
         }
 
         return value;
     }
 
-    private static string ConvertTimeFormat(string format)
+    private static string FindResourcesDirectory(string skinDirectory)
     {
-        return format
-            .Replace("%#H", "H", StringComparison.Ordinal)
-            .Replace("%#M", "m", StringComparison.Ordinal)
-            .Replace("%#S", "s", StringComparison.Ordinal)
-            .Replace("%H", "HH", StringComparison.Ordinal)
-            .Replace("%M", "mm", StringComparison.Ordinal)
-            .Replace("%S", "ss", StringComparison.Ordinal)
-            .Replace("%d", "dd", StringComparison.Ordinal)
-            .Replace("%m", "MM", StringComparison.Ordinal)
-            .Replace("%Y", "yyyy", StringComparison.Ordinal)
-            .Replace("%y", "yy", StringComparison.Ordinal)
-            .Replace("%A", "dddd", StringComparison.Ordinal)
-            .Replace("%a", "ddd", StringComparison.Ordinal)
-            .Replace("%B", "MMMM", StringComparison.Ordinal)
-            .Replace("%b", "MMM", StringComparison.Ordinal)
-            .Replace("%p", "tt", StringComparison.Ordinal)
-            .Replace("%I", "hh", StringComparison.Ordinal);
-    }
-}
+        var directory = new DirectoryInfo(skinDirectory);
+        for (var i = 0; i < 4 && directory != null; i++, directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "@Resources");
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
 
-public sealed class RainmeterMeter
-{
-    private readonly RainmeterSkin _skin;
-
-    public RainmeterMeter(
-        string section,
-        string text,
-        string measureName,
-        string fontFace,
-        double fontSize,
-        string fontColor,
-        string solidColor,
-        string stringAlign,
-        string textAlign,
-        bool bold,
-        double x,
-        double y,
-        double width,
-        double height,
-        RainmeterSkin skin)
-    {
-        Section = section;
-        Text = text;
-        MeasureName = measureName;
-        FontFace = fontFace;
-        FontSize = fontSize;
-        FontColor = fontColor;
-        SolidColor = solidColor;
-        StringAlign = stringAlign;
-        TextAlign = textAlign;
-        Bold = bold;
-        X = x;
-        Y = y;
-        Width = width;
-        Height = height;
-        _skin = skin;
+        return Path.Combine(skinDirectory, "@Resources");
     }
 
-    public string Section { get; }
-
-    public string Text { get; }
-
-    public string MeasureName { get; }
-
-    public string FontFace { get; }
-
-    public double FontSize { get; }
-
-    public string FontColor { get; }
-
-    public string SolidColor { get; }
-
-    public string StringAlign { get; }
-
-    public string TextAlign { get; }
-
-    public bool Bold { get; }
-
-    public double X { get; }
-
-    public double Y { get; }
-
-    public double Width { get; }
-
-    public double Height { get; }
-
-    public bool IsDynamic => MeasureName.Split(',', StringSplitOptions.TrimEntries)
-        .Select(name => _skin.Measures.TryGetValue(name, out var measure) ? measure : null)
-        .Any(measure => measure != null && !measure.Type.Equals("String", StringComparison.OrdinalIgnoreCase));
-
-    public string ResolveText()
+    private static string ResolveVariablesWith(
+        string input,
+        IReadOnlyDictionary<string, string> variables,
+        string resourcesDirectory)
     {
-        var measureNames = MeasureName.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var values = measureNames.Select(_skin.EvaluateMeasure).ToList();
-
-        var text = Text;
-        if (string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrEmpty(input))
         {
-            return values.FirstOrDefault() ?? string.Empty;
+            return input ?? string.Empty;
         }
 
-        for (var i = 0; i < values.Count; i++)
+        for (var i = 0; i < 8; i++)
         {
-            text = text.Replace($"%{i + 1}", values[i], StringComparison.Ordinal);
+            var replaced = VariablePattern.Replace(input, match =>
+            {
+                var key = match.Groups[1].Value;
+                switch (key.ToUpperInvariant())
+                {
+                    case "@":
+                        return resourcesDirectory.TrimEnd(
+                                   Path.DirectorySeparatorChar,
+                                   Path.AltDirectorySeparatorChar)
+                               + Path.DirectorySeparatorChar;
+                    case "CRLF":
+                        return "\n";
+                    case "CR":
+                        return "\r";
+                    case "LF":
+                        return "\n";
+                    case "TAB":
+                        return "\t";
+                }
+
+                return variables.TryGetValue(key, out var value) ? value : match.Value;
+            });
+
+            if (string.Equals(replaced, input, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            input = replaced;
         }
 
-        // A lone %1 in Text can reference the first measure even if no MeasureName
-        // was provided explicitly.
-        if (text.Contains("%1", StringComparison.Ordinal) && values.Count == 0)
-        {
-            text = text.Replace("%1", string.Empty, StringComparison.Ordinal);
-        }
-
-        return text;
+        return input;
     }
 }
