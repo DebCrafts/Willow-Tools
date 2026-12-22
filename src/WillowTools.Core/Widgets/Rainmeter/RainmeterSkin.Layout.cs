@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace WillowTools.Core.Widgets.Rainmeter;
 
@@ -218,8 +219,8 @@ public sealed partial class RainmeterSkin
             normalized.Add(meter.Shifted(-offsetLeft, -offsetTop));
         }
 
-        var widthFinal = Math.Max(160, boundsWidth + 8);
-        var heightFinal = Math.Max(80, boundsHeight + 8);
+        var widthFinal = Math.Max(1, boundsWidth + 8);
+        var heightFinal = Math.Max(1, boundsHeight + 8);
         return (normalized, widthFinal, heightFinal);
     }
 
@@ -557,34 +558,46 @@ public sealed partial class RainmeterSkin
         return true;
     }
 
-    private static void TryGetImageSize(string path, out int width, out int height)
+    private static bool TryGetImageSize(string path, out int width, out int height)
     {
         width = 0;
         height = 0;
         if (string.IsNullOrEmpty(path))
         {
-            return;
+            return false;
         }
 
         try
         {
             using var stream = File.OpenRead(path);
             var header = new byte[24];
-            if (stream.Read(header, 0, header.Length) < 24)
-            {
-                return;
-            }
-
-            if (header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47)
+            if (stream.Read(header, 0, header.Length) >= 24 &&
+                header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47)
             {
                 width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
                 height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+                return width > 0 && height > 0;
+            }
+
+            stream.Position = 0;
+            var decoder = BitmapDecoder.Create(
+                stream,
+                BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count > 0)
+            {
+                var frame = decoder.Frames[0];
+                width = frame.PixelWidth;
+                height = frame.PixelHeight;
+                return width > 0 && height > 0;
             }
         }
         catch
         {
             // Dimensions stay unknown; callers fall back to a square.
         }
+
+        return false;
     }
 
     private List<RainmeterShape> ParseShapes(

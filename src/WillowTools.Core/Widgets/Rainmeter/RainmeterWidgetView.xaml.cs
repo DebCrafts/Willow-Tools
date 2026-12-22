@@ -22,6 +22,8 @@ public partial class RainmeterWidgetView : TimedWidgetView
         Surface.Width = _skin.RecommendedWidth;
         Surface.Height = _skin.RecommendedHeight;
 
+        AddBackground();
+
         foreach (var meter in _skin.Meters)
         {
             switch (meter.Kind)
@@ -58,6 +60,229 @@ public partial class RainmeterWidgetView : TimedWidgetView
         }
 
         return Task.CompletedTask;
+    }
+
+    private void AddBackground()
+    {
+        var width = _skin.RecommendedWidth;
+        var height = _skin.RecommendedHeight;
+        switch (_skin.BackgroundMode)
+        {
+            case 2:
+                AddSolidBackground(width, height);
+                break;
+            case 0:
+            case 3:
+            case 4:
+                AddImageBackground(width, height, _skin.BackgroundMode);
+                break;
+        }
+    }
+
+    private void AddSolidBackground(double width, double height)
+    {
+        // Rainmeter's default SolidColor for BackgroundMode=2 is D2D1::ColorF::Gray.
+        var color = RainmeterSkin.ParseColor(_skin.BackgroundColor, MediaColor.FromArgb(255, 128, 128, 128));
+        var second = string.IsNullOrWhiteSpace(_skin.BackgroundColor2)
+            ? color
+            : RainmeterSkin.ParseColor(_skin.BackgroundColor2, color);
+        if (color.A == 0 && second.A == 0)
+        {
+            return;
+        }
+
+        System.Windows.Media.Brush fill;
+        if (color == second)
+        {
+            fill = new SolidColorBrush(color);
+        }
+        else
+        {
+            // Rainmeter (GDI+ compatible) background gradient: SolidColor is at the
+            // edge found by GradientAngle + 180, SolidColor2 at GradientAngle.
+            var start = FindEdgePoint(_skin.BackgroundGradientAngle + 180, 0, 0, width, height);
+            var end = FindEdgePoint(_skin.BackgroundGradientAngle, 0, 0, width, height);
+            var gradient = new LinearGradientBrush
+            {
+                MappingMode = BrushMappingMode.Absolute,
+                StartPoint = start,
+                EndPoint = end
+            };
+            gradient.GradientStops.Add(new GradientStop(color, 0));
+            gradient.GradientStops.Add(new GradientStop(second, 1));
+            fill = gradient;
+        }
+
+        var rectangle = new UiRectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = fill,
+            SnapsToDevicePixels = true
+        };
+        Canvas.SetLeft(rectangle, 0);
+        Canvas.SetTop(rectangle, 0);
+        Surface.Children.Add(rectangle);
+    }
+
+    private static System.Windows.Point FindEdgePoint(double angle, double left, double top, double right, double bottom)
+    {
+        var baseAngle = angle % 360.0;
+        if (baseAngle < 0)
+        {
+            baseAngle += 360.0;
+        }
+
+        var radians = baseAngle * Math.PI / 180.0;
+        var width = right - left;
+        var height = bottom - top;
+        var tangent = Math.Atan2(height, width);
+        var quadrant = (int)(baseAngle / 90.0) % 4 + 1;
+        var axisAngle = quadrant switch
+        {
+            1 => radians,
+            2 => Math.PI - radians,
+            3 => radians - Math.PI,
+            _ => 2 * Math.PI - radians
+        };
+        var halfArea = Math.Sqrt(width * width + height * height) / 2.0;
+        var cosAxis = Math.Cos(Math.Abs(axisAngle - tangent));
+        return new System.Windows.Point(
+            left + width / 2.0 + halfArea * cosAxis * Math.Cos(radians),
+            top + height / 2.0 + halfArea * cosAxis * Math.Sin(radians));
+    }
+
+    private void AddImageBackground(double width, double height, int mode)
+    {
+        if (string.IsNullOrEmpty(_skin.BackgroundImagePath) || !File.Exists(_skin.BackgroundImagePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var bitmap = LoadBitmap(_skin.BackgroundImagePath);
+            switch (mode)
+            {
+                case 0:
+                    // BackgroundMode=0: image is the whole skin size.
+                    var image = new UiImage
+                    {
+                        Source = bitmap,
+                        Width = width,
+                        Height = height,
+                        Stretch = Stretch.Fill,
+                        SnapsToDevicePixels = true
+                    };
+                    RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                    Canvas.SetLeft(image, 0);
+                    Canvas.SetTop(image, 0);
+                    Surface.Children.Add(image);
+                    break;
+                case 3:
+                    AddNineSliceBackground(bitmap, width, height);
+                    break;
+                case 4:
+                    AddTiledBackground(bitmap, width, height);
+                    break;
+            }
+        }
+        catch
+        {
+            // A missing or corrupt background image leaves the skin transparent.
+        }
+    }
+
+    private void AddNineSliceBackground(BitmapImage bitmap, double width, double height)
+    {
+        var pixelWidth = Math.Max(1, bitmap.PixelWidth);
+        var pixelHeight = Math.Max(1, bitmap.PixelHeight);
+        var margins = _skin.BackgroundMargins;
+        var left = Math.Clamp(margins.Left, 0, pixelWidth);
+        var right = Math.Clamp(margins.Right, 0, pixelWidth - left);
+        var top = Math.Clamp(margins.Top, 0, pixelHeight);
+        var bottom = Math.Clamp(margins.Bottom, 0, pixelHeight - top);
+
+        var destLeft = Math.Clamp(left, 0, width);
+        var destRight = Math.Clamp(right, 0, width - destLeft);
+        var destTop = Math.Clamp(top, 0, height);
+        var destBottom = Math.Clamp(bottom, 0, height - destTop);
+
+        double[] sourceX = { 0, left, pixelWidth - right, pixelWidth };
+        double[] sourceY = { 0, top, pixelHeight - bottom, pixelHeight };
+        double[] targetX = { 0, destLeft, width - destRight, width };
+        double[] targetY = { 0, destTop, height - destBottom, height };
+
+        for (var row = 0; row < 3; row++)
+        {
+            var sourceTop = (int)Math.Round(sourceY[row]);
+            var sourceBottom = (int)Math.Round(sourceY[row + 1]);
+            var targetTop = targetY[row];
+            var targetBottom = targetY[row + 1];
+            if (sourceBottom <= sourceTop || targetBottom <= targetTop)
+            {
+                continue;
+            }
+
+            for (var column = 0; column < 3; column++)
+            {
+                var sourceLeft = (int)Math.Round(sourceX[column]);
+                var sourceRight = (int)Math.Round(sourceX[column + 1]);
+                var targetLeft = targetX[column];
+                var targetRight = targetX[column + 1];
+                if (sourceRight <= sourceLeft || targetRight <= targetLeft)
+                {
+                    continue;
+                }
+
+                var source = new CroppedBitmap(
+                    bitmap,
+                    new Int32Rect(
+                        sourceLeft,
+                        sourceTop,
+                        sourceRight - sourceLeft,
+                        sourceBottom - sourceTop));
+                var slice = new UiImage
+                {
+                    Source = source,
+                    Width = targetRight - targetLeft,
+                    Height = targetBottom - targetTop,
+                    Stretch = Stretch.Fill,
+                    SnapsToDevicePixels = true
+                };
+                RenderOptions.SetBitmapScalingMode(slice, BitmapScalingMode.HighQuality);
+                Canvas.SetLeft(slice, targetLeft);
+                Canvas.SetTop(slice, targetTop);
+                Surface.Children.Add(slice);
+            }
+        }
+    }
+
+    private void AddTiledBackground(BitmapImage bitmap, double width, double height)
+    {
+        var tileWidth = Math.Max(1, bitmap.PixelWidth);
+        var tileHeight = Math.Max(1, bitmap.PixelHeight);
+        var brush = new ImageBrush(bitmap)
+        {
+            TileMode = TileMode.Tile,
+            Stretch = Stretch.None,
+            AlignmentX = AlignmentX.Left,
+            AlignmentY = AlignmentY.Top,
+            ViewportUnits = BrushMappingMode.Absolute,
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(0, 0, tileWidth, tileHeight),
+            Viewbox = new Rect(0, 0, tileWidth, tileHeight)
+        };
+        var rectangle = new UiRectangle
+        {
+            Width = width,
+            Height = height,
+            Fill = brush,
+            SnapsToDevicePixels = true
+        };
+        Canvas.SetLeft(rectangle, 0);
+        Canvas.SetTop(rectangle, 0);
+        Surface.Children.Add(rectangle);
     }
 
     private void AddStringMeter(RainmeterMeter meter)

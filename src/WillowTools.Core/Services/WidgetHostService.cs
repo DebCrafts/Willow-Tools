@@ -98,8 +98,12 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     MonitorIndex = entry.MonitorIndex,
                     X = entry.X,
                     Y = entry.Y,
-                    Width = entry.Width > 0 ? entry.Width : definition.Width,
-                    Height = entry.Height > 0 ? entry.Height : definition.Height,
+                    Width = IsRainmeterWidget(definition) && definition.Width > 0
+                        ? definition.Width
+                        : entry.Width > 0 ? entry.Width : definition.Width,
+                    Height = IsRainmeterWidget(definition) && definition.Height > 0
+                        ? definition.Height
+                        : entry.Height > 0 ? entry.Height : definition.Height,
                     Opacity = entry.Opacity <= 0 ? 1 : entry.Opacity,
                     Layer = entry.Layer,
                     ClickThrough = entry.ClickThrough,
@@ -158,6 +162,12 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             var size = GetDefaultSize(definition);
             var finalWidth = width > 0 ? width : size.Width;
             var finalHeight = height > 0 ? height : size.Height;
+
+            if (IsRainmeterWidget(definition))
+            {
+                finalWidth = definition.Width > 0 ? definition.Width : finalWidth;
+                finalHeight = definition.Height > 0 ? definition.Height : finalHeight;
+            }
 
             var margin = 36.0;
             var top = monitors.Y + 72;
@@ -578,8 +588,10 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         var description = string.IsNullOrWhiteSpace(author)
             ? "Imported Rainmeter skin"
             : $"Rainmeter skin by {author}";
-        var width = Math.Clamp(skin.RecommendedWidth + 40, 160, 1200);
-        var height = Math.Clamp(skin.RecommendedHeight + 36, 80, 900);
+        // Rainmeter windows render frameless, so the stored size is the
+        // skin canvas itself rather than the padded Willow widget card.
+        var width = Math.Clamp(skin.RecommendedWidth, 32, 1600);
+        var height = Math.Clamp(skin.RecommendedHeight, 32, 1200);
 
         var slug = Slugify(name);
         if (string.IsNullOrWhiteSpace(slug))
@@ -658,7 +670,14 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                 throw new InvalidOperationException($"No renderer is available for widget {widget.Id}.");
             }
 
-            var window = new WidgetWindow(widget, content, OnWidgetMoved, OnWidgetLockChanged, OnWidgetClosed, _visibilityManager);
+            var window = new WidgetWindow(
+                widget,
+                content,
+                OnWidgetMoved,
+                OnWidgetLockChanged,
+                OnWidgetClosed,
+                _visibilityManager,
+                frameless: IsRainmeterWidget(widget));
             _windows[widget.Id] = window;
             window.Show();
         }).ConfigureAwait(false);
@@ -834,6 +853,9 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             }
         }
     }
+
+    private static bool IsRainmeterWidget(WidgetInfo widget) =>
+        widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase);
 
     private (double Width, double Height) GetDefaultSize(WidgetInfo widget)
     {
@@ -1028,14 +1050,32 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     config["skinRoot"] = skin.SkinRoot;
                 }
 
+                // Recalculate Rainmeter dimensions from the current parser so
+                // frameless windows always open at their exact skin size.
+                var width = skin.Width;
+                var height = skin.Height;
+                try
+                {
+                    var parsed = RainmeterSkin.Load(skin.Path);
+                    if (parsed.RecommendedWidth > 0 && parsed.RecommendedHeight > 0)
+                    {
+                        width = Math.Clamp(parsed.RecommendedWidth, 32, 1600);
+                        height = Math.Clamp(parsed.RecommendedHeight, 32, 1200);
+                    }
+                }
+                catch
+                {
+                    // Keep the persisted dimensions when the skin cannot be parsed.
+                }
+
                 _widgets[skin.Id] = new WidgetInfo
                 {
                     Id = skin.Id,
                     Name = skin.Name,
                     Type = "rainmeter",
                     Path = skin.Path,
-                    Width = skin.Width,
-                    Height = skin.Height,
+                    Width = width,
+                    Height = height,
                     Config = config
                 };
             }

@@ -16,7 +16,7 @@ dashboard and a local-first architecture.
 
 ### Widgets
 - **Built-in widgets**: Clock, System Monitor, Weather
-- **Rainmeter skin import** — Import `.rmskin` packages, `.ini` files or skin folders and render them natively in WPF
+- **Rainmeter skin import** — Import `.rmskin` packages, `.ini` files or skin folders and render them natively in WPF, frameless with `[Rainmeter]` background modes (transparent, image, solid/gradient, scaled or tiled)
 - **Widget plugin SDK** — Third-party WPF widgets load from `Plugins` folders
 - Click-through mode, opacity, layering, draggable positioning
 - Layout persists across sessions
@@ -220,6 +220,11 @@ WillowTools.sln
   `NowPlaying`, `WebParser` and `SysInfo`
 - Dynamic meters refresh every second; `RecommendedWidth`/`RecommendedHeight`
   are calculated from the normalized visible meter bounds
+- Skins render in frameless windows with all `[Rainmeter]` background modes:
+  `BackgroundMode` 0 image, 1 transparent, 2 solid/gradient
+  (`SolidColor`, `SolidColor2`, `GradientAngle`), 3 scaled nine-slice
+  (`BackgroundMargins`) and 4 tiled; transparent skins show only their meters
+  directly on the desktop like Rainmeter
 
 ### Profiles
 - `ProfileService` captures active wallpapers, widget ids/layout/config,

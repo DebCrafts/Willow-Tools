@@ -28,9 +28,25 @@ public partial class WidgetWindow : Window
         Action<WidgetInfo, double, double> onMoved,
         Action<WidgetInfo, bool> onLockChanged,
         Action<WidgetInfo> onClose,
-        DesktopVisibilityManager? visibilityManager = null)
+        DesktopVisibilityManager? visibilityManager = null,
+        bool frameless = false)
     {
         InitializeComponent();
+
+        if (frameless)
+        {
+            // Rainmeter skin windows are transparent: the skin itself paints
+            // everything that should be visible, so no host card, border,
+            // padding or shadow is drawn around the view.
+            RootBorder.CornerRadius = new CornerRadius(0);
+            RootBorder.Background = System.Windows.Media.Brushes.Transparent;
+            RootBorder.BorderBrush = null;
+            RootBorder.BorderThickness = new Thickness(0);
+            RootBorder.Padding = new Thickness(0);
+            RootBorder.Effect = null;
+            ContentHost.HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left;
+            ContentHost.VerticalContentAlignment = System.Windows.VerticalAlignment.Top;
+        }
 
         _widget = widget;
         _onMoved = onMoved;

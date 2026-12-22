@@ -48,10 +48,78 @@ public sealed partial class RainmeterSkin
         _fontsDirectory = Path.Combine(resourcesDirectory, "Fonts");
 
         Measures = BuildMeasures();
+
+        var rainmeterSection = sections.TryGetValue("Rainmeter", out var rainmeterValues)
+            ? rainmeterValues
+            : null;
+        string? ReadRainmeterOption(string key) =>
+            rainmeterSection != null && rainmeterSection.TryGetValue(key, out var raw) ? raw : null;
+
+        // Rainmeter's internal default is BGMODE_IMAGE (0); when no usable
+        // Background image is supplied it falls back to BGMODE_COPY (1).
+        // That is why skins without a Background option render transparently.
+        var backgroundMode = (int)Math.Round(ResolveNumber(ReadRainmeterOption("BackgroundMode"), 0));
+        if (backgroundMode is < 0 or > 4)
+        {
+            backgroundMode = 1;
+        }
+
+        BackgroundMode = backgroundMode;
+        BackgroundImagePath = ResolveBackgroundPath(ReadRainmeterOption("Background"));
+        var backgroundWidth = 0;
+        var backgroundHeight = 0;
+        if (BackgroundMode is 0 or 3 or 4)
+        {
+            if (BackgroundImagePath.Length == 0 ||
+                !TryGetImageSize(BackgroundImagePath, out backgroundWidth, out backgroundHeight) ||
+                backgroundWidth <= 0 ||
+                backgroundHeight <= 0)
+            {
+                // Skin::ReadOptions: an image background mode with no readable
+                // Background image falls back to BGMODE_COPY (transparent).
+                BackgroundMode = 1;
+            }
+        }
+
+        var backgroundColor = ResolveStringOption(ReadRainmeterOption("SolidColor"));
+        if (BackgroundMode == 2 && backgroundColor.Length == 0)
+        {
+            // Rainmeter's default SolidColor for BackgroundMode=2.
+            backgroundColor = "128,128,128,255";
+        }
+
+        BackgroundColor = backgroundColor;
+        BackgroundColor2 = ResolveStringOption(ReadRainmeterOption("SolidColor2"));
+        BackgroundGradientAngle = ResolveNumber(ReadRainmeterOption("GradientAngle"), 0);
+        BackgroundMargins = ParseBackgroundMargins(ReadRainmeterOption("BackgroundMargins"));
+        BackgroundImageSize = (backgroundWidth, backgroundHeight);
+
         var layout = BuildMeters();
         Meters = layout.Meters;
-        RecommendedWidth = layout.Width;
-        RecommendedHeight = layout.Height;
+
+        // Mirror Skin::ResizeWindow in Rainmeter: margins can establish a minimum
+        // width/height and are appended as right/bottom padding. Background images
+        // expand the skin to the image size, while BackgroundMode=0 uses the image
+        // dimensions as the entire skin.
+        var margins = BackgroundMargins;
+        var width = Math.Max(layout.Width, Math.Max(0, margins.Left)) + Math.Max(0, margins.Right);
+        var height = Math.Max(layout.Height, Math.Max(0, margins.Top)) + Math.Max(0, margins.Bottom);
+        if (BackgroundMode is 0 or 3 or 4 && backgroundWidth > 0 && backgroundHeight > 0)
+        {
+            if (BackgroundMode == 0)
+            {
+                width = backgroundWidth;
+                height = backgroundHeight;
+            }
+            else
+            {
+                width = Math.Max(width, backgroundWidth);
+                height = Math.Max(height, backgroundHeight);
+            }
+        }
+
+        RecommendedWidth = width;
+        RecommendedHeight = height;
     }
 
     public string Name { get; }
@@ -61,6 +129,25 @@ public sealed partial class RainmeterSkin
     public string Information { get; }
 
     public string SkinPath { get; }
+
+    /// <summary>
+    /// Effective skin background mode from [Rainmeter]: 1 transparent (the
+    /// default when no Background image is configured), 0 image sized to the
+    /// image, 2 solid/gradient fill and 3/4 scaled nine-slice or tiled image.
+    /// </summary>
+    public int BackgroundMode { get; }
+
+    public string BackgroundColor { get; }
+
+    public string BackgroundColor2 { get; }
+
+    public double BackgroundGradientAngle { get; }
+
+    public string BackgroundImagePath { get; }
+
+    public (int Width, int Height) BackgroundImageSize { get; }
+
+    public (double Left, double Top, double Right, double Bottom) BackgroundMargins { get; }
 
     public string DirectoryPath => _skinDirectory;
 
@@ -325,26 +412,40 @@ public sealed partial class RainmeterSkin
             return fallback;
         }
 
-        var parts = text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var trimmed = text.Trim();
+        var parts = trimmed.Split(
+            ',',
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length is 3 or 4 &&
-            byte.TryParse(parts[0], out var r) &&
-            byte.TryParse(parts[1], out var g) &&
-            byte.TryParse(parts[2], out var b))
+            TryParseColorComponent(parts[0], out var r) &&
+            TryParseColorComponent(parts[1], out var g) &&
+            TryParseColorComponent(parts[2], out var b))
         {
             var a = (byte)255;
-            if (parts.Length == 4)
+            if (parts.Length == 4 && !TryParseColorComponent(parts[3], out a))
             {
-                byte.TryParse(parts[3], out a);
+                a = 255;
             }
 
             return MediaColor.FromArgb(a, r, g, b);
         }
 
-        if (text.StartsWith('#'))
+        // Rainmeter hexadecimal colors are RRGGBB or RRGGBBAA.
+        var hex = trimmed.StartsWith('#') ? trimmed[1..] : trimmed;
+        if (hex.Length is 6 or 8 && IsHex(hex))
+        {
+            var red = Convert.ToByte(hex[..2], 16);
+            var green = Convert.ToByte(hex.Substring(2, 2), 16);
+            var blue = Convert.ToByte(hex.Substring(4, 2), 16);
+            var alpha = hex.Length == 8 ? Convert.ToByte(hex.Substring(6, 2), 16) : (byte)255;
+            return MediaColor.FromArgb(alpha, red, green, blue);
+        }
+
+        if (trimmed.StartsWith('#'))
         {
             try
             {
-                return (MediaColor)System.Windows.Media.ColorConverter.ConvertFromString(text);
+                return (MediaColor)System.Windows.Media.ColorConverter.ConvertFromString(trimmed);
             }
             catch
             {
@@ -353,6 +454,38 @@ public sealed partial class RainmeterSkin
         }
 
         return fallback;
+    }
+
+    private static bool IsHex(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (!Uri.IsHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return text.Length > 0;
+    }
+
+    private static bool TryParseColorComponent(string text, out byte value)
+    {
+        value = 0;
+        if (byte.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+        {
+            return true;
+        }
+
+        if (RainmeterExpression.TryEvaluate(text, null, out var evaluated) &&
+            !double.IsNaN(evaluated) &&
+            !double.IsInfinity(evaluated))
+        {
+            value = (byte)Math.Clamp((int)Math.Round(evaluated), 0, 255);
+            return true;
+        }
+
+        return false;
     }
 
     private Dictionary<string, RainmeterMeasure> BuildMeasures()
@@ -376,6 +509,51 @@ public sealed partial class RainmeterSkin
         }
 
         return result;
+    }
+
+    private string ResolveBackgroundPath(string? raw)
+    {
+        var resolved = ResolveStringOption(raw);
+        if (resolved.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var candidate = Path.IsPathRooted(resolved)
+                ? resolved
+                : Path.Combine(_skinDirectory, resolved);
+            candidate = Path.GetFullPath(candidate);
+            return File.Exists(candidate) ? candidate : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private (double Left, double Top, double Right, double Bottom) ParseBackgroundMargins(string? raw)
+    {
+        var resolved = ResolveStringOption(raw);
+        if (resolved.Length == 0)
+        {
+            return default;
+        }
+
+        var parts = resolved.Split(
+            ',',
+            StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 4)
+        {
+            return default;
+        }
+
+        return (
+            ResolveNumber(parts[0], 0),
+            ResolveNumber(parts[1], 0),
+            ResolveNumber(parts[2], 0),
+            ResolveNumber(parts[3], 0));
     }
 
     private string ResolveOption(string? raw)
