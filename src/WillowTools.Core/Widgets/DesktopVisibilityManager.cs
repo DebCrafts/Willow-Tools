@@ -1,25 +1,69 @@
 using System.Collections.Concurrent;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using WillowTools.Core.Native;
 
 namespace WillowTools.Core.Widgets;
 
 /// <summary>
 /// Shared desktop visibility manager for all non-topmost widget windows.
-/// Uses a single ticker instead of per-widget polling to reduce overhead.
+/// Reacts to foreground and minimize events so widgets drop behind other apps
+/// instantly, with a single slow ticker as a fallback for shell edge cases
+/// such as Show Desktop or Explorer restarts that may not raise a foreground
+/// event.
 /// </summary>
 public sealed class DesktopVisibilityManager : IDisposable
 {
+    private readonly Dispatcher _dispatcher;
     private readonly DispatcherTicker _ticker;
+    private readonly NativeMethods.WinEventDelegate _foregroundProc;
     private readonly ConcurrentDictionary<IntPtr, WeakReference<WidgetWindow>> _windows = new();
-    private bool _disposed;
+    private IntPtr _foregroundHook;
+    private IntPtr _minimizeHook;
+    private int _tickQueued;
+    private volatile bool _disposed;
 
     public DesktopVisibilityManager()
     {
-        // Check at 1 second interval (slower than per-widget 400ms)
+        _dispatcher = Dispatcher.CurrentDispatcher;
+        _foregroundProc = OnWindowEvent;
+
+        // Fallback only; foreground changes are handled immediately by the hooks.
         _ticker = new DispatcherTicker(TickAll, TimeSpan.FromSeconds(1));
         _ticker.Start();
+
+        try
+        {
+            _foregroundHook = NativeMethods.SetWinEventHook(
+                NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                NativeMethods.EVENT_SYSTEM_FOREGROUND,
+                IntPtr.Zero,
+                _foregroundProc,
+                0,
+                0,
+                NativeMethods.WINEVENT_OUTOFCONTEXT);
+        }
+        catch
+        {
+            // The fallback ticker still keeps visibility in sync.
+        }
+
+        try
+        {
+            _minimizeHook = NativeMethods.SetWinEventHook(
+                NativeMethods.EVENT_SYSTEM_MINIMIZESTART,
+                NativeMethods.EVENT_SYSTEM_MINIMIZEEND,
+                IntPtr.Zero,
+                _foregroundProc,
+                0,
+                0,
+                NativeMethods.WINEVENT_OUTOFCONTEXT);
+        }
+        catch
+        {
+            // Minimize events are optional; foreground changes still work.
+        }
     }
 
     public void Register(WidgetWindow window)
@@ -33,6 +77,7 @@ public sealed class DesktopVisibilityManager : IDisposable
         if (handle != IntPtr.Zero)
         {
             _windows[handle] = new WeakReference<WidgetWindow>(window);
+            EvaluateNow();
         }
     }
 
@@ -48,6 +93,45 @@ public sealed class DesktopVisibilityManager : IDisposable
         {
             _windows.TryRemove(handle, out _);
         }
+    }
+
+    private void OnWindowEvent(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        EvaluateNow();
+    }
+
+    private void EvaluateNow()
+    {
+        if (_disposed || _windows.IsEmpty)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _tickQueued, 1) != 0)
+        {
+            return;
+        }
+
+        _dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+        {
+            Interlocked.Exchange(ref _tickQueued, 0);
+            if (!_disposed)
+            {
+                TickAll();
+            }
+        }));
     }
 
     private Task TickAll()
@@ -93,7 +177,21 @@ public sealed class DesktopVisibilityManager : IDisposable
         }
 
         _disposed = true;
+
+        if (_foregroundHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_foregroundHook);
+            _foregroundHook = IntPtr.Zero;
+        }
+
+        if (_minimizeHook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_minimizeHook);
+            _minimizeHook = IntPtr.Zero;
+        }
+
         _ticker.Dispose();
         _windows.Clear();
+        GC.SuppressFinalize(this);
     }
 }

@@ -18,7 +18,7 @@ public partial class WidgetWindow : Window
     private readonly Action<WidgetInfo> _onClose;
     private readonly bool _baseTopmost;
     private readonly DesktopVisibilityManager? _visibilityManager;
-    private bool _forcedTopmost;
+    private bool? _desktopShown;
     private bool _isClosed;
     private bool _locked;
 
@@ -144,20 +144,24 @@ public partial class WidgetWindow : Window
                 WindowState = WindowState.Normal;
             }
 
-            if (!_forcedTopmost)
+            if (_desktopShown != true)
             {
-                OverlayWindowHelper.SetTopmost(handle, true);
-                _forcedTopmost = true;
+                _desktopShown = true;
+                OverlayWindowHelper.ShowOverlay(handle);
             }
-
-            NativeMethods.ShowWindow(handle, NativeMethods.SW_SHOWNOACTIVATE);
+            else
+            {
+                // Keep the window visible and above the desktop when Win+D or
+                // Explorer restarts rearrange the shell z-order.
+                NativeMethods.ShowWindow(handle, NativeMethods.SW_SHOWNOACTIVATE);
+            }
         }
-        else if (_forcedTopmost)
+        else if (_desktopShown != false)
         {
-            // Drop back into the normal z-order. Pushing the window to
-            // HWND_BOTTOM puts it below the desktop wallpaper and hides it.
-            _forcedTopmost = false;
-            OverlayWindowHelper.SetTopmost(handle, false);
+            // Hide completely while another app is in front so the widget
+            // behaves like desktop content and never floats above that app.
+            _desktopShown = false;
+            OverlayWindowHelper.HideOverlay(handle);
         }
     }
 

@@ -71,4 +71,36 @@ internal static class OverlayWindowHelper
             0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
+
+    /// <summary>
+    /// Hides an overlay while another app is in front. The window stays alive
+    /// so widget timers keep running in the background and the same surface
+    /// can be shown again when the desktop returns.
+    /// </summary>
+    public static void HideOverlay(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        // Hide first so clearing topmost cannot flash the window in front.
+        NativeMethods.ShowWindow(handle, NativeMethods.SW_HIDE);
+        SetTopmost(handle, false);
+    }
+
+    /// <summary>
+    /// Restores a hidden desktop overlay above the wallpaper without stealing
+    /// focus from the active desktop or Willow window.
+    /// </summary>
+    public static void ShowOverlay(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        SetTopmost(handle, true);
+        NativeMethods.ShowWindow(handle, NativeMethods.SW_SHOWNOACTIVATE);
+    }
 }
