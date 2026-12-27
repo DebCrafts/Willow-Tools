@@ -1,10 +1,9 @@
 using System.IO;
 using System.IO.Compression;
-using System.Text.RegularExpressions;
 
-namespace WillowTools.Core.Widgets.Rainmeter;
+namespace WillowTools.Core.Widgets.Engine;
 
-public sealed class RainmeterPackageInfo
+public sealed class SkinPackageInfo
 {
     public string Name { get; init; } = "Rainmeter package";
 
@@ -18,13 +17,11 @@ public sealed class RainmeterPackageInfo
 }
 
 /// <summary>
-/// Reads and safely extracts Rainmeter .rmskin packages, which are ZIP
-/// archives containing an RMSKIN.ini manifest and a Skins/ tree.
+/// Reads and safely extracts Rainmeter .rmskin packages and enumerates skin
+/// .ini files found in packages, folders and single files.
 /// </summary>
-public static class RainmeterPackage
+public static class SkinInstaller
 {
-    private static readonly Regex IncludePattern = new(@"^@include\d*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
     public static bool IsPackage(string path) =>
         path.EndsWith(".rmskin", StringComparison.OrdinalIgnoreCase);
 
@@ -64,7 +61,7 @@ public static class RainmeterPackage
         }
     }
 
-    public static RainmeterPackageInfo ReadInfo(string packageFolder, string fallbackName)
+    public static SkinPackageInfo ReadPackageInfo(string packageFolder, string fallbackName)
     {
         var manifestValues = ReadIniSection(Path.Combine(packageFolder, "RMSKIN.ini"), "rmskin");
         var name = GetValue(manifestValues, "Name");
@@ -95,7 +92,7 @@ public static class RainmeterPackage
         }
 
         skins.Sort(StringComparer.OrdinalIgnoreCase);
-        return new RainmeterPackageInfo
+        return new SkinPackageInfo
         {
             Name = name.Trim(),
             Author = author.Trim(),
@@ -115,7 +112,7 @@ public static class RainmeterPackage
 
         try
         {
-            var lines = RainmeterTextFile.ReadAllText(path)
+            var lines = SkinTextReader.ReadAllText(path)
                 .Replace("\r\n", "\n")
                 .Replace('\r', '\n')
                 .Split('\n');
@@ -135,11 +132,6 @@ public static class RainmeterPackage
                 }
 
                 if (!inSection)
-                {
-                    continue;
-                }
-
-                if (IncludePattern.IsMatch(line))
                 {
                     continue;
                 }

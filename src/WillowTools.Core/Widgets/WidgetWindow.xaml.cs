@@ -10,7 +10,7 @@ namespace WillowTools.Core.Widgets;
 /// <summary>
 /// Borderless, draggable host window for a single widget.
 /// </summary>
-public partial class WidgetWindow : Window
+public partial class WidgetWindow : Window, IDesktopVisibilityTarget
 {
     private readonly WidgetInfo _widget;
     private readonly Action<WidgetInfo, double, double> _onMoved;
@@ -124,7 +124,7 @@ public partial class WidgetWindow : Window
     /// Called by the shared DesktopVisibilityManager to update this window's
     /// visibility state based on the current foreground window.
     /// </summary>
-    internal void UpdateDesktopVisibility(IntPtr foreground, bool isDesktop, bool ownProcess)
+    public void UpdateDesktopVisibility(IntPtr foreground, bool isDesktop, bool ownProcess)
     {
         if (_isClosed)
         {

@@ -2,13 +2,13 @@ using System.IO;
 using System.Windows.Media;
 using MediaFontFamily = System.Windows.Media.FontFamily;
 
-namespace WillowTools.Core.Widgets.Rainmeter;
+namespace WillowTools.Core.Widgets.Engine;
 
 /// <summary>
 /// Loads custom fonts shipped in a skin's @Resources/Fonts folder before
 /// falling back to installed Windows fonts.
 /// </summary>
-internal static class RainmeterFontResolver
+internal static class SkinFontResolver
 {
     private static readonly object Gate = new();
     private static readonly HashSet<string> ScannedFolders = new(StringComparer.OrdinalIgnoreCase);

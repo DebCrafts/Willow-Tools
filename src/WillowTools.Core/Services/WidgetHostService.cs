@@ -12,7 +12,7 @@ using WillowTools.Common.Services;
 using WillowTools.Core.Native;
 using WillowTools.Core.Storage;
 using WillowTools.Core.Widgets;
-using WillowTools.Core.Widgets.Rainmeter;
+using WillowTools.Core.Widgets.Engine;
 using WillowTools.WidgetSDK;
 
 namespace WillowTools.Core.Services;
@@ -21,8 +21,9 @@ public class WidgetHostService : IWidgetHostService, IDisposable
 {
     private readonly ConcurrentDictionary<string, WidgetInfo> _widgets = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, WidgetWindow> _windows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SkinWindow> _skinWindows = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IWidgetPlugin> _plugins = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _closing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _closing = new(StringComparer.OrdinalIgnoreCase);
     private readonly ISettingsService _settingsService;
     private readonly ILogger<WidgetHostService> _logger;
     private readonly JsonStore<List<WidgetLayoutEntry>> _layoutStore;
@@ -31,6 +32,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
     private readonly string _pluginRoot;
     private readonly System.Threading.Timer _layoutPersistTimer;
     private readonly DesktopVisibilityManager _visibilityManager = new();
+    private readonly SkinWindowCallbacks _skinCallbacks;
     private readonly object _layoutDirtyLock = new();
     private readonly object _layoutPersistLock = new();
     private bool _layoutDirty;
@@ -62,6 +64,19 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         Directory.CreateDirectory(_rainmeterRoot);
         Directory.CreateDirectory(_pluginRoot);
 
+        _skinCallbacks = new SkinWindowCallbacks
+        {
+            Moved = OnWidgetMoved,
+            LockChanged = OnWidgetLockChanged,
+            Closed = OnWidgetClosed,
+            Refresh = OnSkinRefreshRequested,
+            RefreshAll = OnRefreshAllSkinsRequested,
+            ActivateConfig = OnActivateConfigRequested,
+            DeactivateConfig = OnDeactivateConfigRequested,
+            ToggleConfig = OnToggleConfigRequested,
+            OpenWidgetsManager = OnOpenWidgetsManagerRequested
+        };
+
         RegisterBuiltInWidgets();
 
         // Persist layout every 2 seconds when dirty (batched, not per-drag)
@@ -83,41 +98,53 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             Task.Run(LoadImportedSkins)).ConfigureAwait(false);
 
         // Restore layout after plugins/skins are loaded
+        List<WidgetLayoutEntry> entries;
         try
         {
-            var entries = _layoutStore.Load(new List<WidgetLayoutEntry>());
-            foreach (var entry in entries)
-            {
-                if (!_widgets.TryGetValue(entry.Id, out var definition))
-                {
-                    continue;
-                }
-
-                var widget = definition with
-                {
-                    MonitorIndex = entry.MonitorIndex,
-                    X = entry.X,
-                    Y = entry.Y,
-                    Width = IsRainmeterWidget(definition) && definition.Width > 0
-                        ? definition.Width
-                        : entry.Width > 0 ? entry.Width : definition.Width,
-                    Height = IsRainmeterWidget(definition) && definition.Height > 0
-                        ? definition.Height
-                        : entry.Height > 0 ? entry.Height : definition.Height,
-                    Opacity = entry.Opacity <= 0 ? 1 : entry.Opacity,
-                    Layer = entry.Layer,
-                    ClickThrough = entry.ClickThrough,
-                    Locked = entry.Locked,
-                    IsActive = true
-                };
-
-                _widgets[entry.Id] = widget;
-                await OpenWindowAsync(widget, persist: false).ConfigureAwait(false);
-            }
+            entries = _layoutStore.Load(new List<WidgetLayoutEntry>());
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not restore widgets from the previous session");
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (!_widgets.TryGetValue(entry.Id, out var definition))
+            {
+                continue;
+            }
+
+            var widget = definition with
+            {
+                MonitorIndex = entry.MonitorIndex,
+                X = entry.X,
+                Y = entry.Y,
+                Width = IsRainmeterWidget(definition) && definition.Width > 0
+                    ? definition.Width
+                    : entry.Width > 0 ? entry.Width : definition.Width,
+                Height = IsRainmeterWidget(definition) && definition.Height > 0
+                    ? definition.Height
+                    : entry.Height > 0 ? entry.Height : definition.Height,
+                Opacity = entry.Opacity <= 0 ? 1 : entry.Opacity,
+                Layer = entry.Layer,
+                ClickThrough = entry.ClickThrough,
+                Locked = entry.Locked,
+                IsActive = true
+            };
+
+            _widgets[entry.Id] = widget;
+            try
+            {
+                await OpenWindowAsync(widget, persist: false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not restore widget {WidgetId}", entry.Id);
+                var unloaded = widget with { IsActive = false };
+                _widgets[entry.Id] = unloaded;
+            }
         }
     }
 
@@ -144,7 +171,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
 
         try
         {
-            if (_windows.ContainsKey(widgetId))
+            if (_windows.ContainsKey(widgetId) || _skinWindows.ContainsKey(widgetId))
             {
                 await UnloadWidgetAsync(widgetId).ConfigureAwait(false);
             }
@@ -241,10 +268,42 @@ public class WidgetHostService : IWidgetHostService, IDisposable
 
         try
         {
+            if (_skinWindows.TryRemove(widgetId, out var skinWindow))
+            {
+                _closing[widgetId] = 0;
+                try
+                {
+                    await InvokeOnUiAsync(() =>
+                    {
+                        if (!skinWindow.IsClosed)
+                        {
+                            skinWindow.Close();
+                        }
+                    }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _closing.TryRemove(widgetId, out _);
+                }
+            }
+
             if (_windows.TryRemove(widgetId, out var window))
             {
-                _closing.Add(widgetId);
-                await InvokeOnUiAsync(() => window.Close()).ConfigureAwait(false);
+                _closing[widgetId] = 0;
+                try
+                {
+                    await InvokeOnUiAsync(() =>
+                    {
+                        if (!window.IsClosed)
+                        {
+                            window.Close();
+                        }
+                    }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _closing.TryRemove(widgetId, out _);
+                }
             }
 
             var unloaded = widget with { IsActive = false };
@@ -349,13 +408,13 @@ public class WidgetHostService : IWidgetHostService, IDisposable
 
         var updated = widget with { Config = merged };
         _widgets[widgetId] = updated;
-        
+
         // Persist config changes (for rainmeter skins, this updates the description etc.)
         if (widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase))
         {
             PersistImportedSkins();
         }
-        
+
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widgetId, WidgetUpdateType.ConfigChanged, updated));
         return Task.FromResult(OperationResult.Ok($"{widget.Name} config updated"));
     }
@@ -370,7 +429,11 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         var updated = widget with { Locked = locked };
         _widgets[widgetId] = updated;
 
-        if (_windows.TryGetValue(widgetId, out var window))
+        if (_skinWindows.TryGetValue(widgetId, out var skinWindow))
+        {
+            await InvokeOnUiAsync(() => skinWindow.SetLocked(locked, notify: false)).ConfigureAwait(false);
+        }
+        else if (_windows.TryGetValue(widgetId, out var window))
         {
             await InvokeOnUiAsync(() => window.SetLocked(locked, notify: false)).ConfigureAwait(false);
         }
@@ -400,7 +463,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             skinPath = skinPath.Trim().Trim('"');
             var targetRoot = string.IsNullOrWhiteSpace(destinationFolder) ? _rainmeterRoot : destinationFolder;
 
-            if (File.Exists(skinPath) && RainmeterPackage.IsPackage(skinPath))
+            if (File.Exists(skinPath) && SkinInstaller.IsPackage(skinPath))
             {
                 return ImportRainmeterPackage(skinPath, targetRoot);
             }
@@ -443,8 +506,8 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             }
 
             // Parse Rainmeter skin on background thread
-            var skin = RainmeterSkin.Load(iniPath);
-            var widget = RegisterRainmeterWidget(skin, iniPath, targetFolder, skin.Name, string.Empty);
+            var document = SkinDocument.Load(iniPath);
+            var widget = RegisterRainmeterWidget(document, iniPath, targetFolder, document.Name, string.Empty);
             PersistImportedSkins();
             return OperationResult.Ok($"Imported {widget.Name}. You can add it to the desktop now.");
         }
@@ -478,7 +541,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             Directory.CreateDirectory(staging);
             try
             {
-                RainmeterPackage.Extract(packagePath, staging);
+                SkinInstaller.Extract(packagePath, staging);
             }
             catch (InvalidDataException ex)
             {
@@ -507,7 +570,7 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             }
         }
 
-        var info = RainmeterPackage.ReadInfo(targetFolder, fallbackName);
+        var info = SkinInstaller.ReadPackageInfo(targetFolder, fallbackName);
         if (info.SkinFiles.Count == 0)
         {
             try
@@ -528,15 +591,15 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         {
             try
             {
-                var skin = RainmeterSkin.Load(iniPath);
-                var skinName = string.IsNullOrWhiteSpace(skin.Name)
+                var document = SkinDocument.Load(iniPath);
+                var skinName = string.IsNullOrWhiteSpace(document.Name)
                     ? Path.GetFileNameWithoutExtension(iniPath)
-                    : skin.Name;
+                    : document.Name;
                 var displayName = info.SkinFiles.Count > 1 &&
                                   !skinName.StartsWith(info.Name, StringComparison.OrdinalIgnoreCase)
                     ? $"{info.Name} - {skinName}"
                     : skinName;
-                var widget = RegisterRainmeterWidget(skin, iniPath, targetFolder, displayName, info.Author);
+                var widget = RegisterRainmeterWidget(document, iniPath, targetFolder, displayName, info.Author);
                 imported.Add(widget.Name);
             }
             catch (Exception ex)
@@ -577,21 +640,36 @@ public class WidgetHostService : IWidgetHostService, IDisposable
     }
 
     private WidgetInfo RegisterRainmeterWidget(
-        RainmeterSkin skin,
+        SkinDocument document,
         string iniPath,
         string skinRoot,
         string displayName,
         string fallbackAuthor)
     {
-        var name = string.IsNullOrWhiteSpace(displayName) ? skin.Name : displayName;
-        var author = string.IsNullOrWhiteSpace(skin.Author) ? fallbackAuthor : skin.Author;
+        var name = string.IsNullOrWhiteSpace(displayName) ? document.Name : displayName;
+        var author = string.IsNullOrWhiteSpace(document.Author) ? fallbackAuthor : document.Author;
         var description = string.IsNullOrWhiteSpace(author)
             ? "Imported Rainmeter skin"
             : $"Rainmeter skin by {author}";
+
         // Rainmeter windows render frameless, so the stored size is the
         // skin canvas itself rather than the padded Willow widget card.
-        var width = Math.Clamp(skin.RecommendedWidth, 32, 1600);
-        var height = Math.Clamp(skin.RecommendedHeight, 32, 1200);
+        var width = 320.0;
+        var height = 200.0;
+        try
+        {
+            var size = SkinRuntime.MeasureSkinSize(document);
+            if (size.Width > 0 && size.Height > 0)
+            {
+                width = Math.Clamp(size.Width, 32, 1600);
+                height = Math.Clamp(size.Height, 32, 1200);
+            }
+        }
+        catch
+        {
+            // Fall back to a sensible default canvas size; the live runtime
+            // still reports its real size when the widget is opened.
+        }
 
         var slug = Slugify(name);
         if (string.IsNullOrWhiteSpace(slug))
@@ -664,27 +742,101 @@ public class WidgetHostService : IWidgetHostService, IDisposable
     {
         await InvokeOnUiAsync(() =>
         {
-            var content = CreateContent(widget);
-            if (content == null)
+            if (IsRainmeterWidget(widget))
             {
-                throw new InvalidOperationException($"No renderer is available for widget {widget.Id}.");
+                OpenSkinWindow(widget);
+            }
+            else
+            {
+                var content = CreateContent(widget);
+                if (content == null)
+                {
+                    throw new InvalidOperationException($"No renderer is available for widget {widget.Id}.");
+                }
+
+                var window = new WidgetWindow(
+                    widget,
+                    content,
+                    OnWidgetMoved,
+                    OnWidgetLockChanged,
+                    OnWidgetClosed,
+                    _visibilityManager);
+                _windows[widget.Id] = window;
+                window.Show();
+            }
+        }).ConfigureAwait(false);
+
+        if (persist)
+        {
+            MarkLayoutDirty();
+        }
+    }
+
+    private void OpenSkinWindow(WidgetInfo widget)
+    {
+        if (!File.Exists(widget.Path))
+        {
+            throw new FileNotFoundException("Rainmeter skin file was not found.", widget.Path);
+        }
+
+        SkinWindow? window = null;
+        SkinRuntime? runtime = null;
+        try
+        {
+            var document = SkinDocument.Load(widget.Path);
+            window = new SkinWindow(widget, _skinCallbacks, _visibilityManager);
+            runtime = new SkinRuntime(document, window);
+            window.AttachSkin(runtime);
+            _skinWindows[widget.Id] = window;
+            window.Show();
+        }
+        catch (Exception ex)
+        {
+            _skinWindows.TryRemove(widget.Id, out _);
+            _logger.LogWarning(ex, "Could not render Rainmeter skin {Path}", widget.Path);
+            try
+            {
+                runtime?.Dispose();
+            }
+            catch
+            {
+                // Best-effort cleanup of the failed runtime.
             }
 
-            var window = new WidgetWindow(
+            if (window != null)
+            {
+                _closing[widget.Id] = 0;
+                try
+                {
+                    window.Close();
+                }
+                catch
+                {
+                    // The window never completed initialization.
+                }
+                finally
+                {
+                    _closing.TryRemove(widget.Id, out _);
+                }
+            }
+
+            var content = new TextBlock
+            {
+                Text = "This Rainmeter skin could not be rendered.",
+                Foreground = System.Windows.Media.Brushes.White,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12)
+            };
+            var fallback = new WidgetWindow(
                 widget,
                 content,
                 OnWidgetMoved,
                 OnWidgetLockChanged,
                 OnWidgetClosed,
                 _visibilityManager,
-                frameless: IsRainmeterWidget(widget));
-            _windows[widget.Id] = window;
-            window.Show();
-        }).ConfigureAwait(false);
-
-        if (persist)
-        {
-            MarkLayoutDirty();
+                frameless: true);
+            _windows[widget.Id] = fallback;
+            fallback.Show();
         }
     }
 
@@ -717,40 +869,247 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             "clock" => new ClockWidgetView(),
             "system-monitor" => new SystemMonitorWidgetView(),
             "weather" => new WeatherWidgetView(widget.Config),
-            _ when widget.Type.Equals("rainmeter", StringComparison.OrdinalIgnoreCase) && File.Exists(widget.Path) =>
-                CreateRainmeterView(widget.Path),
             _ => null
         };
     }
 
-    private FrameworkElement? CreateRainmeterView(string path)
+    // ---- Rainmeter skin window callbacks ----
+
+    private void OnSkinRefreshRequested(WidgetInfo widget)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         try
         {
-            return new RainmeterWidgetView(path);
+            RefreshSkinWindow(widget.Id);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not render Rainmeter skin {Path}", path);
-            return new TextBlock
-            {
-                Text = "This Rainmeter skin could not be rendered.",
-                Foreground = System.Windows.Media.Brushes.White,
-                TextWrapping = TextWrapping.Wrap
-            };
+            _logger.LogWarning(ex, "Could not refresh Rainmeter skin {WidgetId}", widget.Id);
         }
     }
 
+    private void OnRefreshAllSkinsRequested()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var pair in _skinWindows.ToArray())
+        {
+            if (_disposed)
+            {
+                break;
+            }
+
+            try
+            {
+                RefreshSkinWindow(pair.Key);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not refresh Rainmeter skin {WidgetId}", pair.Key);
+            }
+        }
+    }
+
+    private void RefreshSkinWindow(string widgetId)
+    {
+        if (_disposed ||
+            !_skinWindows.TryGetValue(widgetId, out var window) ||
+            window.IsClosed ||
+            !_widgets.TryGetValue(widgetId, out var widget) ||
+            !File.Exists(widget.Path))
+        {
+            return;
+        }
+
+        try
+        {
+            var document = SkinDocument.Load(widget.Path);
+            var runtime = new SkinRuntime(document, window);
+            window.AttachSkin(runtime);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not reload Rainmeter skin {Path}", widget.Path);
+        }
+    }
+
+    private void OnActivateConfigRequested(string config, string file)
+    {
+        _ = RunConfigActionAsync(() => ActivateConfigAsync(config, file), "activate", config, file);
+    }
+
+    private void OnDeactivateConfigRequested(string config, string file)
+    {
+        _ = RunConfigActionAsync(() => DeactivateConfigAsync(config, file), "deactivate", config, file);
+    }
+
+    private void OnToggleConfigRequested(string config, string file)
+    {
+        _ = RunConfigActionAsync(() => ToggleConfigAsync(config, file), "toggle", config, file);
+    }
+
+    private async Task RunConfigActionAsync(
+        Func<Task> action,
+        string verb,
+        string config,
+        string file)
+    {
+        try
+        {
+            await action().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not {Verb} Rainmeter config {Config} {File}", verb, config, file);
+        }
+    }
+
+    private async Task ActivateConfigAsync(string config, string file)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var match = FindConfigWidget(config, file);
+        if (match == null)
+        {
+            _logger.LogDebug("Rainmeter config {Config} {File} is not in the skin library", config, file);
+            return;
+        }
+
+        if (!match.IsActive)
+        {
+            await LoadWidgetAsync(match.Id, 0, 0, 0, 0, 0, null, autoPlace: true).ConfigureAwait(false);
+        }
+    }
+
+    private async Task DeactivateConfigAsync(string config, string file)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var match = FindConfigWidget(config, file);
+        if (match != null && match.IsActive)
+        {
+            await UnloadWidgetAsync(match.Id).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ToggleConfigAsync(string config, string file)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var match = FindConfigWidget(config, file);
+        if (match == null)
+        {
+            _logger.LogDebug("Rainmeter config {Config} {File} is not in the skin library", config, file);
+            return;
+        }
+
+        if (match.IsActive)
+        {
+            await UnloadWidgetAsync(match.Id).ConfigureAwait(false);
+        }
+        else
+        {
+            await LoadWidgetAsync(match.Id, 0, 0, 0, 0, 0, null, autoPlace: true).ConfigureAwait(false);
+        }
+    }
+
+    private WidgetInfo? FindConfigWidget(string config, string file)
+    {
+        var normalizedConfig = NormalizeConfigPart(config);
+        var normalizedFile = NormalizeConfigPart(file);
+        if (normalizedConfig.Length == 0 && normalizedFile.Length == 0)
+        {
+            return null;
+        }
+
+        WidgetInfo? directoryMatch = null;
+        foreach (var widget in _widgets.Values)
+        {
+            if (!IsRainmeterWidget(widget) || string.IsNullOrWhiteSpace(widget.Path))
+            {
+                continue;
+            }
+
+            var path = widget.Path.Replace('/', '\\');
+            if (normalizedConfig.Length > 0 && normalizedFile.Length > 0)
+            {
+                var suffix = "\\" + normalizedConfig + "\\" + normalizedFile;
+                if (path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ||
+                    path.Equals(normalizedConfig + "\\" + normalizedFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    return widget;
+                }
+            }
+            else if (normalizedConfig.Length > 0)
+            {
+                var directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory) &&
+                    (directory.EndsWith("\\" + normalizedConfig, StringComparison.OrdinalIgnoreCase) ||
+                     directory.Equals(normalizedConfig, StringComparison.OrdinalIgnoreCase)))
+                {
+                    directoryMatch ??= widget;
+                }
+            }
+            else
+            {
+                var name = Path.GetFileName(path);
+                if (name.Equals(normalizedFile, StringComparison.OrdinalIgnoreCase))
+                {
+                    return widget;
+                }
+            }
+        }
+
+        return directoryMatch;
+    }
+
+    private static string NormalizeConfigPart(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        return SkinDocument.StripQuotes(value)
+            .Trim()
+            .Replace('/', '\\')
+            .Trim('\\')
+            .Trim();
+    }
+
+    private void OnOpenWidgetsManagerRequested()
+    {
+        _logger.LogInformation("A Rainmeter skin requested the widgets manager");
+    }
+
+    // ---- Shared window callbacks ----
+
     private void OnWidgetMoved(WidgetInfo widget, double x, double y)
     {
-        if (_disposed || !_widgets.TryGetValue(widget.Id, out var current) || current.Locked)
+        if (_disposed || !_widgets.TryGetValue(widget.Id, out var current))
         {
             return;
         }
 
         var updated = current with { X = x, Y = y };
         _widgets[widget.Id] = updated;
-        
+
         // Only mark dirty; actual persistence happens on timer
         MarkLayoutDirty();
         WidgetUpdated?.Invoke(this, new WidgetUpdateEventArgs(widget.Id, WidgetUpdateType.PositionChanged, updated));
@@ -776,12 +1135,14 @@ public class WidgetHostService : IWidgetHostService, IDisposable
             return;
         }
 
-        if (_closing.Remove(widget.Id))
+        _windows.TryRemove(widget.Id, out _);
+        _skinWindows.TryRemove(widget.Id, out _);
+
+        if (_closing.TryRemove(widget.Id, out _))
         {
             return;
         }
 
-        _windows.TryRemove(widget.Id, out _);
         if (_widgets.TryGetValue(widget.Id, out var current))
         {
             var unloaded = current with { IsActive = false };
@@ -1050,17 +1411,18 @@ public class WidgetHostService : IWidgetHostService, IDisposable
                     config["skinRoot"] = skin.SkinRoot;
                 }
 
-                // Recalculate Rainmeter dimensions from the current parser so
+                // Recalculate Rainmeter dimensions from the current engine so
                 // frameless windows always open at their exact skin size.
                 var width = skin.Width;
                 var height = skin.Height;
                 try
                 {
-                    var parsed = RainmeterSkin.Load(skin.Path);
-                    if (parsed.RecommendedWidth > 0 && parsed.RecommendedHeight > 0)
+                    var parsed = SkinDocument.Load(skin.Path);
+                    var size = SkinRuntime.MeasureSkinSize(parsed);
+                    if (size.Width > 0 && size.Height > 0)
                     {
-                        width = Math.Clamp(parsed.RecommendedWidth, 32, 1600);
-                        height = Math.Clamp(parsed.RecommendedHeight, 32, 1200);
+                        width = Math.Clamp(size.Width, 32, 1600);
+                        height = Math.Clamp(size.Height, 32, 1200);
                     }
                 }
                 catch
@@ -1141,25 +1503,40 @@ public class WidgetHostService : IWidgetHostService, IDisposable
         // Close all widget windows
         foreach (var window in _windows.Values)
         {
-            try
-            {
-                var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher != null && !dispatcher.CheckAccess())
-                {
-                    dispatcher.Invoke(() => window.Close());
-                }
-                else
-                {
-                    window.Close();
-                }
-            }
-            catch { }
+            CloseWindowSafely(window);
         }
         _windows.Clear();
+
+        foreach (var window in _skinWindows.Values)
+        {
+            CloseWindowSafely(window);
+        }
+        _skinWindows.Clear();
+        _closing.Clear();
 
         _visibilityManager.Dispose();
         _layoutStore.Dispose();
         _skinsStore.Dispose();
+    }
+
+    private static void CloseWindowSafely(Window window)
+    {
+        try
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.Invoke(() => window.Close());
+            }
+            else
+            {
+                window.Close();
+            }
+        }
+        catch
+        {
+            // Shutdown is best-effort.
+        }
     }
 
     private Task InvokeOnUiAsync(Action action)

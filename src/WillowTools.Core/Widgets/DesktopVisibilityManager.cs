@@ -7,6 +7,17 @@ using WillowTools.Core.Native;
 namespace WillowTools.Core.Widgets;
 
 /// <summary>
+/// A non-topmost overlay window whose visibility follows the desktop.
+/// Implemented by both built-in/plugin widget hosts and Rainmeter skin hosts.
+/// </summary>
+public interface IDesktopVisibilityTarget
+{
+    bool IsClosed { get; }
+
+    void UpdateDesktopVisibility(IntPtr foreground, bool isDesktop, bool ownProcess);
+}
+
+/// <summary>
 /// Shared desktop visibility manager for all non-topmost widget windows.
 /// Reacts to foreground and minimize events so widgets drop behind other apps
 /// instantly, with a single slow ticker as a fallback for shell edge cases
@@ -18,7 +29,7 @@ public sealed class DesktopVisibilityManager : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTicker _ticker;
     private readonly NativeMethods.WinEventDelegate _foregroundProc;
-    private readonly ConcurrentDictionary<IntPtr, WeakReference<WidgetWindow>> _windows = new();
+    private readonly ConcurrentDictionary<IntPtr, WeakReference<IDesktopVisibilityTarget>> _windows = new();
     private IntPtr _foregroundHook;
     private IntPtr _minimizeHook;
     private int _tickQueued;
@@ -66,29 +77,29 @@ public sealed class DesktopVisibilityManager : IDisposable
         }
     }
 
-    public void Register(WidgetWindow window)
+    public void Register(IDesktopVisibilityTarget window)
     {
         if (window == null)
         {
             return;
         }
 
-        var handle = new WindowInteropHelper(window).Handle;
+        var handle = new WindowInteropHelper((Window)window).Handle;
         if (handle != IntPtr.Zero)
         {
-            _windows[handle] = new WeakReference<WidgetWindow>(window);
+            _windows[handle] = new WeakReference<IDesktopVisibilityTarget>(window);
             EvaluateNow();
         }
     }
 
-    public void Unregister(WidgetWindow window)
+    public void Unregister(IDesktopVisibilityTarget window)
     {
         if (window == null)
         {
             return;
         }
 
-        var handle = new WindowInteropHelper(window).Handle;
+        var handle = new WindowInteropHelper((Window)window).Handle;
         if (handle != IntPtr.Zero)
         {
             _windows.TryRemove(handle, out _);
