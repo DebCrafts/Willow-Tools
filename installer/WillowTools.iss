@@ -2,11 +2,11 @@
 ; Build the application first with tools\publish.ps1, then compile this file.
 
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.0-preview"
+#define MyAppVersion "1.0.0"
 #endif
 
 #ifndef MySourceDir
-#define MySourceDir "..\artifacts\WillowTools-1.0.0-preview"
+#define MySourceDir "..\artifacts\WillowTools-1.0.0"
 #endif
 
 #define MyAppName "Willow Tools"

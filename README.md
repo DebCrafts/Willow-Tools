@@ -153,7 +153,7 @@ dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- theme lig
 ## Publishing and installation
 
 ```powershell
-.\tools\publish.ps1 -Version "1.0.0-preview"
+.\tools\publish.ps1 -Version "1.0.0"
 ```
 
 The script publishes Core, the WinUI dashboard, and the CLI into
