@@ -1,29 +1,22 @@
-# Security policy
+# Security Policy
 
-Willow Tools is a local desktop customization app. It does not run a network
-server and does not send telemetry. The dashboard and Core communicate over a
-local named pipe (`WillowToolsGrpcPipe`).
+Willow Tools is a local-first desktop customization application. It does not run a network server or send telemetry. The dashboard and Core communicate over a local named pipe.
 
 ## Supported versions
 
-The `master` branch and the latest preview build receive security fixes.
+The `master` branch and the latest 1.x release (currently **1.0.0**) receive security fixes.
 
 ## Reporting a vulnerability
 
-Please open a private security advisory on GitHub:
+Please report vulnerabilities privately through GitHub Security Advisories:
+
 https://github.com/DebCrafts/Willow-Tools/security/advisories/new
 
-Include a description, reproduction steps, affected version/build, and any
-proof-of-concept material. Please do not open a public issue for an
-unpatched vulnerability.
+Include a description, reproduction steps, affected version/build, and any proof-of-concept material. Do not open a public issue for an unpatched vulnerability.
 
-## Scope notes
+## Security notes
 
-- Web wallpapers and gallery content run inside WebView2 with a restricted
-  virtual-host mapping. Treat imported HTML as untrusted content.
-- Widget plugins are DLLs loaded into the Core process. Only install plugins
-  from sources you trust; a plugin has the same privileges as Willow Tools.
-- Rainmeter skins are parsed as data, but imported skins can reference local
-  files. Review third-party skins before importing them.
-- The taskbar and wallpaper features call documented Win32 APIs. They do not
-  patch system files.
+- **Web wallpapers and gallery content** run inside WebView2 with restricted local virtual-host mappings. Treat imported HTML/CSS/JS as untrusted content.
+- **Widget plugins** are .NET DLLs loaded into the Core process and have the same privileges as Willow Tools. Only install plugins from sources you trust.
+- **Rainmeter skins and `.rmskin` packages** are parsed as data, but skins can reference local files and resources. Review third-party skins before importing them. Package extraction validates archive paths so files cannot escape the destination directory.
+- **Desktop features** use documented Win32 APIs such as the desktop wallpaper API and taskbar window attributes. Willow Tools does not patch system files.

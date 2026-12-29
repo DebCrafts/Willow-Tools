@@ -1,90 +1,69 @@
 # Contributing to Willow Tools
 
-Thanks for helping make Willow Tools better. This project is a Windows-only
-.NET 9 suite: a headless WPF Core process, a WinUI 3 dashboard, and a small
-CLI used for smoke tests and automation.
+Thanks for helping improve Willow Tools. The project is a Windows-only .NET 9 suite: a WPF Core process, a WinUI 3 dashboard, a CLI, and a widget plugin SDK.
 
 ## Prerequisites
 
-- Windows 10 19041 or newer (Windows 11 recommended)
+- Windows 10 build 19041+ or Windows 11 (x64)
 - .NET 9 SDK
-- Visual Studio 2022/2025 with the **.NET desktop development** and
-  **Windows application development** workloads, or the matching CLI SDKs
+- Visual Studio 2022/2025 with the **.NET desktop development** and **Windows application development** workloads, or the matching SDKs
 - WebView2 Evergreen Runtime
-- x64 build target
 
 ## Build and run
 
 ```powershell
 dotnet build WillowTools.sln -p:Platform=x64
 
-# Core (headless desktop engine)
-src\WillowTools.Core\bin\x64\Debug\net9.0-windows\WillowTools.Core.exe --background
-
-# Dashboard
+# Dashboard (starts Core automatically)
 src\WillowTools.UI.WinUI\bin\x64\Debug\net9.0-windows10.0.22621.0\WillowTools.UI.WinUI.exe
+
+# Optional standalone Core
+src\WillowTools.Core\bin\x64\Debug\net9.0-windows\WillowTools.Core.exe --background
 ```
 
-Stop running `WillowTools*` processes before rebuilding: the executables are
-locked while they run.
+Stop running `WillowTools*` processes before rebuilding: executables are locked while they run. Warnings are treated as errors.
 
-## CLI smoke tests
+## Checks and manual testing
 
 ```powershell
-dotnet run --project tools\WillowTools.Cli -p:Platform=x64 -- status
-dotnet run --project tools\WillowTools.Cli -p:Platform=x64 -- wallpapers list
-dotnet run --project tools\WillowTools.Cli -p:Platform=x64 -- widgets list
-dotnet run --project tools\WillowTools.Cli -p:Platform=x64 -- taskbar mode Acrylic
+dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- status
+dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- widgets list
+dotnet run --project tools\WillowTools.Cli -c Debug -p:Platform=x64 -- wallpapers list
 ```
 
-The CLI is the fastest way to exercise Core without driving the dashboard.
+- Verify the dashboard starts, connects to Core, and all seven pages load.
+- For widget or skin changes, test built-in widgets, imported Rainmeter skins, and the sample plugin.
+- Back up `%LOCALAPPDATA%\WillowTools\widgets.json` and `rainmeter-skins.json` before tests that may rewrite layout or library data, and restore them afterward. Test destructive actions only on copies of skins; never modify a user's real skin library.
+- Test with a clean desktop when finished: close wallpapers/widgets and restore the taskbar.
 
-## Project layout
+## Architecture rules
 
-| Project | Purpose |
-| --- | --- |
-| `WillowTools.Core` | Headless WPF process: wallpapers, widgets, taskbar, profiles, scheduler, gallery |
-| `WillowTools.UI.WinUI` | WinUI 3 dashboard; talks to Core over gRPC named pipes |
-| `WillowTools.Grpc.Common` | Protobuf contracts |
-| `WillowTools.Grpc.Client` | Typed client used by the dashboard and CLI |
-| `WillowTools.Common.Services` | Service interfaces and DTOs (net8.0, no WPF types) |
-| `WillowTools.WidgetSDK` | WPF plugin contract for third-party widgets |
-| `samples/WillowTools.SampleWidgetPlugin` | Reference widget plugin |
-| `tools/WillowTools.Cli` | Command-line test harness |
-
-## Coding guidelines
-
-- Follow the existing style: file-scoped namespaces, nullable enabled,
-  implicit usings, XML documentation on public members.
-- Warnings are errors except CS1591 (missing XML comment).
-- Keep Core and the dashboard decoupled. The dashboard must not reference
-  Core types or execute desktop changes directly.
-- New user-visible services need: a service interface, a Core implementation,
-  DI registration, a gRPC service, a `WillowClient` method, dashboard UI, and
-  a CLI command where practical.
-- Add `ThemeResource` (not `StaticResource`) for Willow palette brushes so
-  light/dark themes keep working.
-- Test against a clean desktop: close wallpapers/widgets and reset the
-  taskbar when you are done.
+- Keep the dashboard a thin client. The UI must not reference Core types or perform desktop changes directly.
+- New user-visible services need the full path: service interface, Core implementation, DI registration, gRPC service, `WillowClient` method, dashboard UI, and CLI command where practical.
+- Rainmeter skin logic belongs in `Widgets/Engine/`. The transparent host lives in `SkinWindow`/`SkinSurface`; built-in and plugin widgets use `WidgetWindow`.
+- Preserve security boundaries in package import and skin loading, including archive path validation and keeping generated/imported files inside their intended directories.
+- Follow existing style: file-scoped namespaces, nullable enabled, implicit usings, and XML docs on public members.
+- Use dynamic/theme resources for dashboard palette brushes so light and dark themes keep working.
 
 ## Pull requests
 
-1. Keep changes focused; describe the user-visible effect and any Windows
-   build sensitivity.
-2. Include screenshots for UI changes.
-3. Run `dotnet build WillowTools.sln -p:Platform=x64` before opening the PR.
-4. Update `README.md` and the relevant `docs/` page when behavior changes.
+1. Keep changes focused and describe the user-visible effect.
+2. Include screenshots or a short recording for UI changes.
+3. Run `dotnet build WillowTools.sln -p:Platform=x64` and relevant manual checks.
+4. Update `README.md`, `docs/WIDGET_PLUGINS.md`, or other relevant docs when behavior changes.
+5. Do not commit build output or personal data from `%LOCALAPPDATA%\WillowTools`.
 
 ## Widget plugins
 
-See [docs/WIDGET_PLUGINS.md](WIDGET_PLUGINS.md) for the plugin contract and a
-working sample.
+See [docs/WIDGET_PLUGINS.md](docs/WIDGET_PLUGINS.md) and the working sample under `samples/WillowTools.SampleWidgetPlugin`.
 
 ## Reporting bugs
 
-Use GitHub Issues and include:
+Open a GitHub issue with:
 
-- Windows build (`winver`)
-- WebView2 runtime version
+- Windows version/build (`winver`)
+- WebView2 Runtime version
 - Steps to reproduce
 - Relevant log lines from `%LOCALAPPDATA%\WillowTools\Logs`
+
+Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
